@@ -11,6 +11,21 @@ You can give it:
 
 Every check returns **Passes**, **Fails**, **Warning**, or **Needs info**. A missing value never gets guessed: the check asks for it.
 
+## Fix plan
+
+From the dashboard, **Get fixes** opens a step-by-step plan, one item at a time, worst first:
+
+- **Proposed fix** — for each failing check, the concrete change that makes it pass (a 3-hr door, a Class 1-105 roof, a fire pump, moving a transformer…) with a before/after table. Accept or skip.
+- **Sprinkler design** — for unsprinklered areas, or sprinklered areas with no design on file, a full design (type, system, K-factor, density/area, spacing) and a **sprinkler layout** drawn on the room: a grid within the DS 2-0 spacing and coverage limits, half a spacing from the walls. Enter the room's width and length to lay out the real room instead of an assumed square, or enter the existing design instead.
+- **Needs info** — questions for anything a check can't run without, as typed inputs.
+
+The plan is rebuilt after every answer, so later steps follow from earlier ones. At the end, export:
+
+- **JSON** — the updated building model.
+- **IFC** — for an IFC import, the original file with proposed `IfcFireSuppressionTerminal`s (or `IfcFlowTerminal` in IFC2x3) placed in their spaces and `FM_Compliance` property sets added; nothing existing is changed. For a JSON import, a new IFC4 file with a space per area. Both carry the full model in `FM_Compliance.ModelJSON` on the building, so re-importing restores every value; re-exporting replaces the earlier additions instead of duplicating them.
+
+Layouts are schematic: they ignore obstructions, beams and the actual room shape, and positions are relative to each space's placement origin. A sprinkler designer must lay out and hydraulically calculate the real system.
+
 ## Running it
 
 ```bash
@@ -26,7 +41,7 @@ npm run build && npm start   # production: one server on :8787 (PORT to change)
 ```
 
 ```bash
-npm test             # rules engine + IFC importer tests
+npm test             # rules engine, fix plan, IFC import/export tests
 ```
 
 ## Deploying (Fly.io)
@@ -81,6 +96,9 @@ src/shared/criteria.ts       numeric criteria per data sheet + source/edition st
 src/shared/rules/*.ts        the checks
 src/shared/engine.ts         runs checks, scores, verdict
 src/shared/importers/ifc.ts  IFC STEP reader
+src/shared/remediation.ts    fix plan: fixes, design suggestions, questions
+src/shared/layout.ts         sprinkler grid layout
+src/shared/exporters/ifc.ts  IFC writer (augment original or generate IFC4)
 server/                      Express server (serves the built app)
 src/web/                     React dashboard
 samples/                     example JSON and IFC models

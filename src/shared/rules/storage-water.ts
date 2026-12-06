@@ -87,6 +87,25 @@ export const storageRules: Rule[] = [
   },
 ];
 
+/** Worst-case sprinkler + hose demand over areas with a density/area design basis. */
+export function governingDemand(designAreas: BuildingModel["areas"]) {
+  let worst = { name: "", demand: 0, sprinkler: 0, hose: 0 };
+  for (const a of designAreas) {
+    const crit = NONSTORAGE_DEMAND[a.hazardCategory!];
+    const s = a.sprinkler!;
+    const density = Math.max(s.designDensity_gpm_ft2!, crit.density_gpm_ft2);
+    const area = Math.max(s.designArea_ft2!, crit.area_ft2 * (s.systemType === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR));
+    const sprinklerDemand = density * area;
+    const demand = sprinklerDemand + crit.hose_gpm;
+    if (demand > worst.demand) worst = { name: a.name, demand, sprinkler: sprinklerDemand, hose: crit.hose_gpm };
+  }
+  return worst;
+}
+
+/** Areas whose sprinkler design can be turned into a flow demand. */
+export const densityDesignAreas = (m: BuildingModel) =>
+  m.areas.filter((a) => a.sprinklered && a.sprinkler?.designDensity_gpm_ft2 && a.sprinkler?.designArea_ft2 && a.hazardCategory);
+
 export const waterRules: Rule[] = [
   {
     id: "water-supply-flow",
@@ -96,21 +115,12 @@ export const waterRules: Rule[] = [
     severity: "critical",
     run(m) {
       const w = m.waterSupply;
-      const designAreas = m.areas.filter((a) => a.sprinklered && a.sprinkler?.designDensity_gpm_ft2 && a.sprinkler?.designArea_ft2 && a.hazardCategory);
+      const designAreas = densityDesignAreas(m);
       if (designAreas.length === 0)
         return [{ status: "unknown", message: "No area has a complete sprinkler design (density, area, hazard category), so the demand cannot be computed.", missing: ["areas[].sprinkler.designDensity_gpm_ft2", "areas[].sprinkler.designArea_ft2"], recommendation: "Add the sprinkler design basis for each area." }];
       const n = needs({ "waterSupply.availableFlow_gpm": w.availableFlow_gpm });
       if (n) return [n];
-      let worst = { name: "", demand: 0, sprinkler: 0, hose: 0 };
-      for (const a of designAreas) {
-        const crit = NONSTORAGE_DEMAND[a.hazardCategory!];
-        const s = a.sprinkler!;
-        const density = Math.max(s.designDensity_gpm_ft2!, crit.density_gpm_ft2);
-        const area = Math.max(s.designArea_ft2!, crit.area_ft2 * (s.systemType === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR));
-        const sprinklerDemand = density * area;
-        const demand = sprinklerDemand + crit.hose_gpm;
-        if (demand > worst.demand) worst = { name: a.name, demand, sprinkler: sprinklerDemand, hose: crit.hose_gpm };
-      }
+      const worst = governingDemand(designAreas);
       const required = `${fmt(worst.demand)} gpm (${fmt(worst.sprinkler)} sprinkler + ${fmt(worst.hose)} hose, governed by ${worst.name})`;
       const actual = `${fmt(w.availableFlow_gpm!)} gpm`;
       const uncomputed = m.areas.filter((a) => a.sprinklered && !designAreas.includes(a));

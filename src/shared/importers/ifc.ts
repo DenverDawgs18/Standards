@@ -1,4 +1,4 @@
-import { emptyArea, emptyModel, emptySprinkler, type Area, type BuildingModel, type FireWall } from "../model";
+import { emptyArea, emptyModel, emptySprinkler, normalizeModel, type Area, type BuildingModel, type FireWall } from "../model";
 
 /**
  * Lightweight IFC (STEP / ISO-10303-21) reader.
@@ -27,6 +27,36 @@ export interface IfcImportResult {
   model: BuildingModel;
   notes: string[];
   stats: Record<string, number>;
+  /** True when the file carried this app's full model (FM_Compliance.ModelJSON) and it was restored. */
+  restored: boolean;
+}
+
+/** What the exporter needs to add elements to an existing IFC file. */
+export interface IfcIndex {
+  maxId: number;
+  schema: "IFC2X3" | "IFC4";
+  buildingId: number | null;
+  /** IfcSpace id -> its ObjectPlacement entity id. */
+  spacePlacement: Map<number, number | null>;
+  spaceIds: Set<number>;
+  /** Multiply model length units by this to get feet. */
+  lengthToFt: number;
+}
+
+export function indexIfc(text: string): IfcIndex {
+  const entities = parseEntities(text);
+  let maxId = 0;
+  let buildingId: number | null = null;
+  const spacePlacement = new Map<number, number | null>();
+  const units: Entity[] = [];
+  for (const e of entities.values()) {
+    maxId = Math.max(maxId, e.id);
+    if (e.type === "IFCBUILDING" && buildingId === null) buildingId = e.id;
+    if (e.type === "IFCSPACE") spacePlacement.set(e.id, isRef(e.args[5]) ? e.args[5].ref : null);
+    if (e.type === "IFCSIUNIT" || e.type === "IFCCONVERSIONBASEDUNIT") units.push(e);
+  }
+  const schema = /FILE_SCHEMA\s*\(\s*\(\s*'IFC2X3/i.test(text.slice(0, 2000)) ? "IFC2X3" : "IFC4";
+  return { maxId, schema, buildingId, spacePlacement, spaceIds: new Set(spacePlacement.keys()), lengthToFt: detectLengthFactor(units, []) };
 }
 
 export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult {
@@ -111,7 +141,7 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
 
   const project = all("IFCPROJECT")[0];
   const building = all("IFCBUILDING")[0];
-  const model = emptyModel(str(building?.args[2]) || str(project?.args[2]) || fileName.replace(/\.ifc$/i, ""));
+  let model = emptyModel(str(building?.args[2]) || str(project?.args[2]) || fileName.replace(/\.ifc$/i, ""));
 
   // ---- storeys ----
   const storeys = all("IFCBUILDINGSTOREY");
@@ -220,9 +250,24 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     });
   }
 
+  // ---- data written back by this app's exporter ----
+  let restored = false;
+  const saved = building ? str(prop(building.id, "FM_Compliance.ModelJSON")) : null;
+  if (saved) {
+    try {
+      const { model: m } = normalizeModel(JSON.parse(saved));
+      model = m;
+      restored = true;
+      notes.unshift("Restored the full building data saved by FM Standards Checker in this file (FM_Compliance property set).");
+    } catch {
+      notes.push("FM_Compliance.ModelJSON could not be read; using the geometry-derived data instead.");
+    }
+  }
+
   return {
     model,
     notes,
+    restored,
     stats: {
       entities: entities.size,
       storeys: storeys.length,
@@ -362,9 +407,12 @@ function num(v: unknown): number | null {
 
 function decodeIfcString(v: string | { str: string }): string {
   const s = typeof v === "string" ? v : v.str;
-  return s
-    .replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, hex: string) => hex.match(/.{4}/g)!.map((h) => String.fromCharCode(parseInt(h, 16))).join(""))
-    .replace(/\\X\\([0-9A-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  // Single left-to-right pass so an escaped backslash is never re-read as the start of another escape.
+  return s.replace(/\\X2\\([0-9A-F]+)\\X0\\|\\X\\([0-9A-F]{2})|\\\\/g, (_all, x2: string | undefined, x: string | undefined) => {
+    if (x2) return x2.match(/.{4}/g)!.map((h) => String.fromCharCode(parseInt(h, 16))).join("");
+    if (x) return String.fromCharCode(parseInt(x, 16));
+    return "\\";
+  });
 }
 
 /** "2 HR", "120", "REI 120", "2h", "1.5 hour" -> hours. Bare numbers > 4 are minutes. */

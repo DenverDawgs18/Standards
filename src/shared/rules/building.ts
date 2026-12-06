@@ -26,6 +26,11 @@ export function requiredWindClass(speed_mph: number, height_ft: number, exposure
   return { uplift_psf: uplift, ratingClass: cls };
 }
 
+/** Simplified DS 1-54 uniform flat-roof snow load (psf). */
+export function requiredRoofSnow(groundSnow_psf: number): number {
+  return Math.max(SNOW.minimumRoofSnow_psf, SNOW.flatRoofFactor * SNOW.exposure * SNOW.thermal * SNOW.importance * groundSnow_psf);
+}
+
 export const constructionRules: Rule[] = [
   {
     id: "exterior-wall-combustible-insulation",
@@ -169,7 +174,7 @@ export const naturalHazardRules: Rule[] = [
       if (n) return [n];
       const pg = m.site.groundSnowLoad_psf!;
       if (pg === 0) return [{ status: "pass", message: "No ground snow load at this site." }];
-      const req = Math.max(SNOW.minimumRoofSnow_psf, SNOW.flatRoofFactor * SNOW.exposure * SNOW.thermal * SNOW.importance * pg);
+      const req = requiredRoofSnow(pg);
       const d = m.construction.roof.designSnowLoad_psf!;
       const required = `≥ ${fmt(req, 1)} psf flat-roof snow (excl. drifts)`;
       if (d >= req) return [{ status: "pass", message: "Roof snow design covers the uniform load. Check drift areas at roof steps separately.", required, actual: `${fmt(d, 1)} psf` }];

@@ -2,19 +2,27 @@ import { useMemo, useState } from "react";
 import { evaluate } from "../shared/engine";
 import type { BuildingModel } from "../shared/model";
 import { Dashboard } from "./components/Dashboard";
+import { FixPlan } from "./components/FixPlan";
 import { ImportPanel } from "./components/ImportPanel";
 import { ModelEditor } from "./components/ModelEditor";
 
-type View = "import" | "dashboard" | "model";
+type View = "import" | "dashboard" | "fix" | "model";
 
 export interface LoadedModel {
   model: BuildingModel;
   source: string;
   notes: string[];
+  /** Original IFC text, kept so an export can add to the file instead of replacing it. */
+  ifcText?: string;
 }
 
 export function App() {
-  const [loaded, setLoaded] = useState<LoadedModel | null>(null);
+  const [loaded, setLoadedState] = useState<LoadedModel | null>(null);
+  const [version, setVersion] = useState(0);
+  const setLoaded = (l: LoadedModel) => {
+    setLoadedState(l);
+    setVersion((v) => v + 1);
+  };
   const [view, setView] = useState<View>("import");
   const report = useMemo(() => (loaded ? evaluate(loaded.model) : null), [loaded]);
 
@@ -43,6 +51,9 @@ export function App() {
             Dashboard
             {report && report.counts.fail > 0 && <span className="tab-badge">{report.counts.fail}</span>}
           </Tab>
+          <Tab id="fix" view={view} setView={setView} disabled={!loaded}>
+            Fix plan
+          </Tab>
           <Tab id="model" view={view} setView={setView} disabled={!loaded}>
             Model
           </Tab>
@@ -52,7 +63,19 @@ export function App() {
       <main>
         {view === "import" && <ImportPanel onLoaded={onLoaded} />}
         {view === "dashboard" && report && loaded && (
-          <Dashboard report={report} loaded={loaded} onEditModel={() => setView("model")} />
+          <Dashboard report={report} loaded={loaded} onEditModel={() => setView("model")} onFixPlan={() => setView("fix")} />
+        )}
+        {loaded && (
+          // Stays mounted while other tabs are open so progress is kept; a new model starts a new plan.
+          <FixPlan
+            key={version}
+            hidden={view !== "fix"}
+            loaded={loaded}
+            onUseModel={(model) => {
+              setLoaded({ ...loaded, model, notes: [...loaded.notes.filter((n) => !n.startsWith("Fix plan:")), "Fix plan: proposed changes applied."] });
+              setView("dashboard");
+            }}
+          />
         )}
         {view === "model" && loaded && (
           <ModelEditor

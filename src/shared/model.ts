@@ -70,12 +70,18 @@ export const Area = z.object({
   occupancy: Occupancy.nullable(),
   hazardCategory: HazardCategory.nullable(),
   floorArea_ft2: num,
+  width_ft: num.describe("Room dimension along x, used to lay out sprinklers"),
+  length_ft: num.describe("Room dimension along y, used to lay out sprinklers"),
   ceilingHeight_ft: num,
   sprinklered: bool,
   sprinkler: Sprinkler.nullable(),
   storage: Storage.nullable(),
   ignitableLiquids: IgnitableLiquids.nullable(),
   smokeDetection: bool,
+  proposedSprinklers: z
+    .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
+    .nullable()
+    .describe("Sprinkler positions proposed by the fix plan, measured from the room's corner"),
 });
 export type Area = z.infer<typeof Area>;
 
@@ -224,12 +230,15 @@ export function emptyArea(id: string, name: string): Area {
     occupancy: null,
     hazardCategory: null,
     floorArea_ft2: null,
+    width_ft: null,
+    length_ft: null,
     ceilingHeight_ft: null,
     sprinklered: null,
     sprinkler: null,
     storage: null,
     ignitableLiquids: null,
     smokeDetection: null,
+    proposedSprinklers: null,
   };
 }
 

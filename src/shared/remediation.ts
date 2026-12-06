@@ -1,0 +1,481 @@
+import {
+  DRY_SYSTEM_AREA_FACTOR,
+  EXTINGUISHER_MAX_TRAVEL_FT,
+  FLOOD,
+  IGNITABLE,
+  MIN_HAZARD_BY_OCCUPANCY,
+  NONSTORAGE_DEMAND,
+  STORAGE,
+  requiredOpeningRating,
+  transformerSeparation,
+  type DataSheetId,
+} from "./criteria";
+import { evaluate, SEVERITY_ORDER } from "./engine";
+import { layoutSprinklers, spacingLimits, type SprinklerLayout } from "./layout";
+import type { Area, BuildingModel, HazardCategory, Sprinkler } from "./model";
+import { fieldKind, fieldLabel, getPath, setPath, type FieldKind, type Path } from "./paths";
+import { requiredRoofSnow, requiredWindClass } from "./rules/building";
+import { densityDesignAreas, governingDemand } from "./rules/storage-water";
+import type { Finding, Severity } from "./types";
+
+export interface Change {
+  path: Path;
+  from: unknown;
+  to: unknown;
+}
+
+export interface InfoField {
+  path: Path;
+  label: string;
+  field: FieldKind;
+  current: unknown;
+}
+
+export interface Step {
+  id: string;
+  kind: "fix" | "info";
+  ruleId: string;
+  dataSheet: DataSheetId;
+  severity: Severity;
+  title: string;
+  location?: string;
+  /** Why this matters / what the finding was. */
+  problem: string;
+  /** What the fix is, in plain words (fix steps). */
+  action?: string;
+  changes: Change[];
+  layout?: SprinklerLayout & { areaName: string };
+  fields?: InfoField[];
+  /** Caveats the user should know before accepting. */
+  notes: string[];
+}
+
+/** Build a step-by-step plan from the current model: fixes first (worst first), then questions. */
+export function planFixes(model: BuildingModel): Step[] {
+  const report = evaluate(model);
+  const fixes: Step[] = [];
+  const infos: Step[] = [];
+  const askedPaths = new Set<Path>();
+  for (const f of report.findings) {
+    if (f.status === "fail" || f.status === "warning") {
+      const step = fixFor(model, f);
+      if (step) fixes.push(step);
+    } else if (f.status === "unknown") {
+      const suggestion = suggestFor(model, f, askedPaths);
+      if (suggestion) fixes.push(suggestion);
+      else {
+        const step = infoFor(model, f, askedPaths);
+        if (step) infos.push(step);
+      }
+    }
+  }
+  const rank = (s: Step) => SEVERITY_ORDER.indexOf(s.severity);
+  fixes.sort((a, b) => rank(a) - rank(b));
+  infos.sort((a, b) => rank(a) - rank(b));
+  return dedupe([...fixes, ...infos]);
+}
+
+/** Apply a list of changes to a model, in order. */
+export function applyChanges(model: BuildingModel, changes: Change[]): BuildingModel {
+  return changes.reduce((m, c) => setPath(m, c.path, c.to), model);
+}
+
+// --------------------------------------------------------------- fixes
+
+type Ctx = { m: BuildingModel; f: Finding; i: number; area?: Area };
+
+function fixFor(m: BuildingModel, f: Finding): Step | null {
+  const i = f.location ? m.areas.findIndex((a) => a.name === f.location) : -1;
+  const ctx: Ctx = { m, f, i, area: i >= 0 ? m.areas[i] : undefined };
+  const gen = FIXES[f.ruleId];
+  const partial = gen?.(ctx);
+  if (!partial) return null;
+  const changes = partial.changes.map((c) => ({ ...c, from: getPath(m, c.path) ?? null })).filter((c) => JSON.stringify(c.from) !== JSON.stringify(c.to));
+  if (!changes.length) return null;
+  return {
+    id: `${f.ruleId}:${f.location ?? ""}`,
+    kind: "fix",
+    ruleId: f.ruleId,
+    dataSheet: f.dataSheet,
+    severity: f.severity,
+    title: f.title,
+    location: f.location,
+    problem: f.message,
+    action: partial.action,
+    changes,
+    layout: partial.layout,
+    notes: partial.notes ?? [],
+  };
+}
+
+type Partial = { action: string; changes: Omit<Change, "from">[]; layout?: Step["layout"]; notes?: string[] };
+const set = (path: Path, to: unknown) => ({ path, to });
+const ap = (i: number, rel: string) => `areas[${i}].${rel}`;
+
+/** A complete, compliant sprinkler design for an area, with a layout. */
+function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Sprinkler["systemType"]; hazard?: HazardCategory } = {}): Partial {
+  const a = m.areas[i];
+  const notes: string[] = [];
+  const changes: Omit<Change, "from">[] = [];
+  const storageHigh = !!a.storage && a.storage.arrangement !== "none" && a.storage.arrangement !== null && (a.storage.height_ft ?? 0) > STORAGE.nonstorageMaxHeight_ft;
+  const hazard: HazardCategory = opts.hazard ?? a.hazardCategory ?? (a.occupancy ? MIN_HAZARD_BY_OCCUPANCY[a.occupancy] : undefined) ?? "HC-2";
+  if (!a.hazardCategory || opts.hazard) {
+    changes.push(set(ap(i, "hazardCategory"), hazard));
+    if (!a.hazardCategory) notes.push(`Hazard category assumed ${hazard}; confirm it against DS 3-26.`);
+  }
+  let type: NonNullable<Sprinkler["sprinklerType"]>;
+  let system: NonNullable<Sprinkler["systemType"]> = opts.systemType ?? a.sprinkler?.systemType ?? "wet";
+  const s: Partial["changes"] = [];
+  if (storageHigh && a.ceilingHeight_ft !== null && a.ceilingHeight_ft <= STORAGE.esfrMaxCeiling_ft) {
+    type = "esfr";
+    system = "wet";
+    s.push(set("kFactor", 25.2), set("temperatureRating_F", 165), set("designDensity_gpm_ft2", null), set("designArea_ft2", null));
+    const clearance = a.ceilingHeight_ft - 1 - (a.storage!.height_ft ?? 0);
+    if (clearance < STORAGE.minDeflectorClearance_ft) {
+      const newHeight = Math.floor(a.ceilingHeight_ft - 1 - STORAGE.minDeflectorClearance_ft);
+      changes.push(set(ap(i, "storage.height_ft"), newHeight));
+      s.push(set("deflectorToTopOfStorage_ft", round(a.ceilingHeight_ft - 1 - newHeight)));
+      notes.push(`Storage limited to ${newHeight} ft to keep ${STORAGE.minDeflectorClearance_ft} ft below the ESFR deflectors (assumed 1 ft below the ceiling).`);
+    } else s.push(set("deflectorToTopOfStorage_ft", round(clearance)));
+    notes.push("ESFR demand is set by the DS 8-9 tables (number of sprinklers × pressure); have the hydraulic calculation done for this commodity and height.");
+  } else if (storageHigh) {
+    type = "control-mode-storage";
+    s.push(set("kFactor", 16.8), set("temperatureRating_F", 286));
+    changes.push(set(ap(i, "storage.inRackSprinklers"), true));
+    notes.push("Ceiling is too high or unknown for ESFR; control-mode storage sprinklers with in-rack sprinklers per DS 8-9 are proposed. Take density and area from the DS 8-9 tables.");
+  } else {
+    type = "standard-spray";
+    const crit = NONSTORAGE_DEMAND[hazard];
+    const areaFactor = system === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR;
+    s.push(
+      set("kFactor", hazard === "HC-1" ? 5.6 : 8.0),
+      set("temperatureRating_F", hazard === "HC-1" ? 155 : 165),
+      set("designDensity_gpm_ft2", crit.density_gpm_ft2),
+      set("designArea_ft2", Math.round(crit.area_ft2 * areaFactor)),
+    );
+  }
+  s.push(set("systemType", system), set("sprinklerType", type));
+  const limits = spacingLimits(type, hazard, a.ceilingHeight_ft);
+  const layout = layoutSprinklers(a, limits);
+  if (layout) {
+    s.push(
+      set("maxSpacing_ft", Math.max(layout.spacingX_ft, layout.spacingY_ft)),
+      set("minSpacing_ft", layout.positions.length > 1 ? Math.min(...[layout.columns > 1 ? layout.spacingX_ft : Infinity, layout.rows > 1 ? layout.spacingY_ft : Infinity].filter(Number.isFinite)) : null),
+      set("maxCoveragePerSprinkler_ft2", layout.coverage_ft2),
+    );
+    changes.push(set(ap(i, "proposedSprinklers"), layout.positions));
+    if (layout.assumedSquare) notes.push("Room dimensions are unknown, so the layout assumes a square room of the same floor area. Add width and length for an exact layout.");
+  } else {
+    s.push(set("maxSpacing_ft", limits.maxSpacing_ft), set("maxCoveragePerSprinkler_ft2", limits.maxCoverage_ft2));
+    notes.push("Floor area is unknown, so no layout could be drawn; spacing is set to the DS 2-0 maximum.");
+  }
+  changes.push(...s.map((c) => set(ap(i, `sprinkler.${c.path}`), c.to)));
+  return {
+    action: `Provide ${type === "esfr" ? "ESFR" : type === "control-mode-storage" ? "control-mode storage" : "standard-spray"} sprinklers on a ${system} system${layout ? `: ${layout.positions.length} sprinklers at ${layout.spacingX_ft} × ${layout.spacingY_ft} ft` : ""}.`,
+    changes,
+    layout: layout ? { ...layout, areaName: a.name } : undefined,
+    notes,
+  };
+}
+
+const FIXES: Record<string, (c: Ctx) => Partial | null> = {
+  "sprinklers-throughout": ({ m, i, area }) => {
+    if (!area) return null;
+    const p = designSprinklers(m, i, { systemType: area.occupancy === "data-center" ? "preaction" : undefined });
+    return { ...p, changes: [set(ap(i, "sprinklered"), true), ...p.changes] };
+  },
+  "data-center": ({ m, i, area }) => {
+    if (!area) return null;
+    const changes: Partial["changes"] = [set(ap(i, "smokeDetection"), true)];
+    let p: Partial | null = null;
+    if (!area.sprinklered) {
+      p = designSprinklers(m, i, { systemType: "preaction" });
+      changes.unshift(set(ap(i, "sprinklered"), true), ...p.changes);
+    }
+    return { action: `${p ? "Provide preaction sprinklers and " : "Add "}early-warning smoke detection.`, changes, layout: p?.layout, notes: p?.notes };
+  },
+  "sprinkler-spacing": ({ m, i, area }) => {
+    if (!area?.sprinkler?.sprinklerType || !area.hazardCategory) return null;
+    const limits = spacingLimits(area.sprinkler.sprinklerType, area.hazardCategory, area.ceilingHeight_ft);
+    const layout = layoutSprinklers(area, limits);
+    if (!layout)
+      return { action: "Reduce spacing to the DS 2-0 limits.", changes: [set(ap(i, "sprinkler.maxSpacing_ft"), limits.maxSpacing_ft), set(ap(i, "sprinkler.maxCoveragePerSprinkler_ft2"), limits.maxCoverage_ft2)], notes: ["Floor area unknown: no layout drawn."] };
+    return {
+      action: `Re-lay out ${layout.positions.length} sprinklers at ${layout.spacingX_ft} × ${layout.spacingY_ft} ft (≤ ${limits.maxSpacing_ft} ft, ≤ ${limits.maxCoverage_ft2} ft² each).`,
+      changes: [
+        set(ap(i, "sprinkler.maxSpacing_ft"), Math.max(layout.spacingX_ft, layout.spacingY_ft)),
+        set(ap(i, "sprinkler.minSpacing_ft"), Math.max(limits.minSpacing_ft, Math.min(layout.spacingX_ft, layout.spacingY_ft))),
+        set(ap(i, "sprinkler.maxCoveragePerSprinkler_ft2"), layout.coverage_ft2),
+        set(ap(i, "proposedSprinklers"), layout.positions),
+      ],
+      layout: { ...layout, areaName: area.name },
+      notes: layout.assumedSquare ? ["Room dimensions are unknown, so the layout assumes a square room. Add width and length for an exact layout."] : [],
+    };
+  },
+  "nonstorage-design-density": ({ i, area }) => {
+    if (!area?.hazardCategory || !area.sprinkler) return null;
+    const crit = NONSTORAGE_DEMAND[area.hazardCategory];
+    const reqArea = Math.round(crit.area_ft2 * (area.sprinkler.systemType === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR));
+    return {
+      action: `Redesign for ${crit.density_gpm_ft2} gpm/ft² over ${reqArea} ft².`,
+      changes: [
+        set(ap(i, "sprinkler.designDensity_gpm_ft2"), Math.max(crit.density_gpm_ft2, area.sprinkler.designDensity_gpm_ft2 ?? 0)),
+        set(ap(i, "sprinkler.designArea_ft2"), Math.max(reqArea, area.sprinkler.designArea_ft2 ?? 0)),
+      ],
+      notes: ["A higher density usually needs larger K-factor sprinklers or pipe; confirm with a new hydraulic calculation."],
+    };
+  },
+  "esfr-wet-only": ({ i }) => ({
+    action: "Convert the system to wet pipe.",
+    changes: [set(ap(i, "sprinkler.systemType"), "wet")],
+    notes: ["The area must be kept above 40 °F (4 °C) for a wet system. If it cannot be heated, redesign with dry-system storage sprinklers per DS 8-9 instead."],
+  }),
+  "esfr-limits": ({ i, area }) => {
+    if (!area?.sprinkler || area.ceilingHeight_ft === null) return null;
+    if (area.ceilingHeight_ft > STORAGE.esfrMaxCeiling_ft)
+      return {
+        action: "Replace ESFR with control-mode storage sprinklers plus in-rack sprinklers.",
+        changes: [set(ap(i, "sprinkler.sprinklerType"), "control-mode-storage"), set(ap(i, "storage.inRackSprinklers"), true)],
+        notes: ["Take design density and area from the DS 8-9 tables."],
+      };
+    const clearance = area.sprinkler.deflectorToTopOfStorage_ft ?? 0;
+    const deficit = STORAGE.minDeflectorClearance_ft - clearance;
+    if (deficit <= 0 || area.storage?.height_ft == null) return null;
+    const newHeight = Math.floor(area.storage.height_ft - deficit);
+    return {
+      action: `Lower the top of storage from ${area.storage.height_ft} ft to ${newHeight} ft.`,
+      changes: [set(ap(i, "storage.height_ft"), newHeight), set(ap(i, "sprinkler.deflectorToTopOfStorage_ft"), round(clearance + (area.storage.height_ft - newHeight)))],
+      notes: ["Mark the maximum storage height on the racks and enforce it."],
+    };
+  },
+  "storage-design-basis": ({ m, i, area }) => {
+    if (!area?.storage) return null;
+    if (area.sprinkler?.sprinklerType === "control-mode-storage" && !area.storage.inRackSprinklers)
+      return { action: "Add in-rack sprinklers.", changes: [set(ap(i, "storage.inRackSprinklers"), true)], notes: ["Design the in-rack levels per DS 8-9."] };
+    return designSprinklers(m, i);
+  },
+  "hazard-category-plausible": ({ i, area }) => {
+    const min = area?.occupancy ? MIN_HAZARD_BY_OCCUPANCY[area.occupancy] : undefined;
+    if (!min) return null;
+    return { action: `Classify the area as ${min}.`, changes: [set(ap(i, "hazardCategory"), min)], notes: ["Re-check the sprinkler density for the new category afterwards."] };
+  },
+  "temperature-rating": ({ i, area }) => ({
+    action: "Use ordinary-temperature sprinklers.",
+    changes: [set(ap(i, "sprinkler.temperatureRating_F"), area?.sprinkler?.sprinklerType === "esfr" ? 165 : 155)],
+    notes: ["Keep higher ratings only where ceiling temperatures require them (near heaters, skylights)."],
+  }),
+  "water-supply-flow": ({ m, f }) => {
+    if (f.status !== "fail") return null;
+    const { demand } = governingDemand(densityDesignAreas(m));
+    const req = Math.ceil(demand / 50) * 50;
+    return {
+      action: `Increase the available flow to at least ${req} gpm, typically with an FM Approved fire pump.`,
+      changes: [set("waterSupply.availableFlow_gpm", req), set("waterSupply.firePumpPresent", true), set("waterSupply.firePumpFmApproved", true)],
+      notes: ["Confirm with a new flow test and hydraulic calculation (DS 3-7, DS 3-10)."],
+    };
+  },
+  "water-supply-pressure": ({ m }) => ({
+    action: `Boost residual pressure to ${m.waterSupply.requiredSystemPressure_psi} psi with an FM Approved fire pump.`,
+    changes: [set("waterSupply.residualPressure_psi", m.waterSupply.requiredSystemPressure_psi), set("waterSupply.firePumpPresent", true), set("waterSupply.firePumpFmApproved", true)],
+    notes: ["Size the pump from the hydraulic calculation (DS 3-7)."],
+  }),
+  "water-supply-duration": ({ m }) => {
+    const req = Math.max(...m.areas.map((a) => (a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory].duration_min : 0)));
+    return { action: `Provide at least ${req} minutes of water, for example with a suction tank.`, changes: [set("waterSupply.duration_min", req)] };
+  },
+  "fire-pump-approved": () => ({ action: "Replace with an FM Approved fire pump, driver and controller.", changes: [set("waterSupply.firePumpFmApproved", true)] }),
+  "exterior-wall-combustible-insulation": () => ({
+    action: "Replace the wall panels with an FM Approved Class 1 assembly.",
+    changes: [set("construction.exteriorWalls.fmApproved", true)],
+    notes: ["Alternatively use noncombustible (mineral wool) insulation."],
+  }),
+  "roof-combustible-insulation": () => ({ action: "Use an FM Approved Class 1 roof assembly.", changes: [set("construction.roof.fmApprovedAssembly", true)] }),
+  "concealed-spaces": () => ({ action: "Sprinkler the combustible concealed spaces.", changes: [set("construction.concealedSpaces.sprinklered", true)] }),
+  "fire-wall-openings": ({ m, f }) => {
+    for (const [wi, w] of m.fireWalls.entries())
+      for (const [oi, o] of w.openings.entries()) {
+        if (f.location !== `${w.name} — ${o.type} ${o.id}` || w.rating_hr === null) continue;
+        const req = o.type === "door" || o.type === "window" ? requiredOpeningRating(w.rating_hr) : w.rating_hr;
+        return {
+          action: o.type === "door" ? `Install a ${req}-hr FM Approved fire door, self-closing or automatic-closing.` : `Protect the ${o.type} with a ${req}-hr FM Approved firestop or damper.`,
+          changes: [set(`fireWalls[${wi}].openings[${oi}].rating_hr`, req)],
+        };
+      }
+    return null;
+  },
+  "roof-wind-rating": ({ m }) => {
+    const { ratingClass } = requiredWindClass(m.site.designWindSpeed_mph!, m.construction.roofHeight_ft!, m.site.windExposure ?? "C");
+    return {
+      action: `Specify an FM Approved Class 1-${ratingClass} roof assembly.`,
+      changes: [set("construction.roof.windRatingClass", ratingClass)],
+      notes: ["Perimeter and corner zones need enhanced securement per DS 1-29."],
+    };
+  },
+  "roof-hail": ({ m }) => ({
+    action: `Use a ${m.site.hailZone === "severe" ? "severe-hail (SH)" : "moderate-hail (MH)"} rated roof cover.`,
+    changes: [set("construction.roof.hailRating", m.site.hailZone === "severe" ? "SH" : "MH")],
+  }),
+  "roof-snow": ({ m }) => {
+    const req = Math.ceil(requiredRoofSnow(m.site.groundSnowLoad_psf!));
+    return { action: `Strengthen the roof for ${req} psf uniform snow load.`, changes: [set("construction.roof.designSnowLoad_psf", req)], notes: ["A structural engineer must check drifts and rain-on-snow (DS 1-54)."] };
+  },
+  "flood-critical-equipment": ({ m }) => {
+    const req = round(m.site.designFloodElevation_ft! + FLOOD.freeboard_ft);
+    return { action: `Raise switchgear, fire pumps and generators to elevation ${req} ft or higher.`, changes: [set("criticalEquipment.lowestElevation_ft", req)], notes: ["Alternatively protect them with FM Approved flood barriers and a flood response plan (DS 1-40)."] };
+  },
+  "seismic-sprinkler-bracing": () => ({
+    action: "Add sway bracing and flexible couplings to sprinkler piping.",
+    changes: [set("systems.sprinklerSeismicBracing", true), set("systems.flexibleCouplings", true)],
+  }),
+  "valve-supervision": () => ({ action: "Add tamper switches on control valves, monitored by the alarm system.", changes: [set("systems.controlValvesSupervised", true)] }),
+  "waterflow-alarm": () => ({
+    action: "Transmit waterflow alarms to an FM Approved central station.",
+    changes: [set("systems.waterflowAlarm", true), set("systems.centralStationMonitoring", true)],
+  }),
+  "extinguisher-travel": () => ({ action: `Add extinguishers so no point is more than ${EXTINGUISHER_MAX_TRAVEL_FT} ft from one.`, changes: [set("systems.extinguisherMaxTravel_ft", EXTINGUISHER_MAX_TRAVEL_FT)] }),
+  "smoke-vents": () => ({ action: "Convert roof vents to manual operation for fire service use.", changes: [set("systems.smokeVentsAutomatic", false)] }),
+  "ignitable-liquids": ({ m, i, area }) => {
+    if (!area) return null;
+    const changes: Partial["changes"] = [
+      set(ap(i, "ignitableLiquids.cutoffRoom"), true),
+      set(ap(i, "ignitableLiquids.cutoffRating_hr"), Math.max(IGNITABLE.minCutoffRating_hr, area.ignitableLiquids?.cutoffRating_hr ?? 0)),
+      set(ap(i, "ignitableLiquids.spillContainment"), true),
+    ];
+    let notes = ["Size containment and drainage per DS 7-29."];
+    let layout;
+    if (area.hazardCategory !== "HC-3" && area.sprinklered) {
+      const p = designSprinklers(m, i, { hazard: "HC-3" });
+      changes.push(...p.changes);
+      layout = p.layout;
+      notes = [...notes, ...p.notes!];
+    }
+    return { action: `Move the liquids into a ${IGNITABLE.minCutoffRating_hr}-hr cutoff room with spill containment${layout ? " and HC-3 sprinkler protection" : ""}.`, changes, layout, notes };
+  },
+  "transformer-separation": ({ m, f }) => {
+    const ti = m.transformers.findIndex((t) => t.name === f.location);
+    const t = m.transformers[ti];
+    if (!t || t.fluid === "dry-type" || t.fluid === null || t.volume_gal === null || t.distanceToBuilding_ft === null) return null;
+    const withWall = transformerSeparation(t.fluid, t.volume_gal, "2-hr-fire-rated");
+    if (t.distanceToBuilding_ft >= withWall && t.adjacentWall !== "2-hr-fire-rated")
+      return {
+        action: "Upgrade the exposed building wall to 2-hr fire-rated construction.",
+        changes: [set(`transformers[${ti}].adjacentWall`, "2-hr-fire-rated")],
+        notes: ["Extend the rated wall beyond the transformer per DS 5-4. Moving the transformer or adding water spray are alternatives."],
+      };
+    const req = transformerSeparation(t.fluid, t.volume_gal, t.adjacentWall ?? "combustible");
+    return { action: `Relocate the transformer at least ${req} ft from the building.`, changes: [set(`transformers[${ti}].distanceToBuilding_ft`, req)] };
+  },
+};
+
+// --------------------------------------------- suggestions for unknowns
+
+const DESIGN_RULES = new Set(["sprinkler-spacing", "nonstorage-design-density", "temperature-rating", "storage-design-basis"]);
+
+/**
+ * A check that can't run because the design isn't in the model still gets a
+ * concrete proposal (a compliant design and layout, a hazard category from the
+ * occupancy), with the questions attached so the user can give real values instead.
+ */
+function suggestFor(m: BuildingModel, f: Finding, asked: Set<Path>): Step | null {
+  const i = f.location ? m.areas.findIndex((a) => a.name === f.location) : -1;
+  const a = m.areas[i];
+  if (!a) return null;
+  let partial: Partial | null = null;
+  let id = `suggest:${f.ruleId}:${i}`;
+  let title = f.title;
+  if (DESIGN_RULES.has(f.ruleId) && a.sprinklered && a.floorArea_ft2) {
+    partial = designSprinklers(m, i);
+    id = `design:${i}`; // one design step per area, whichever check asked first
+    title = "Sprinkler design";
+    partial.notes = ["If the area already has a sprinkler design, skip this and enter its values on the Model tab, or answer below.", ...(partial.notes ?? [])];
+  } else if (f.ruleId === "hazard-category-plausible" && a.occupancy && MIN_HAZARD_BY_OCCUPANCY[a.occupancy]) {
+    const hc = MIN_HAZARD_BY_OCCUPANCY[a.occupancy]!;
+    partial = { action: `Classify the area as ${hc} (the minimum for ${a.occupancy} occupancy).`, changes: [set(ap(i, "hazardCategory"), hc)], notes: ["Use a higher category if the contents or processes call for it (DS 3-26)."] };
+  }
+  if (!partial) return null;
+  const changes = partial.changes.map((c) => ({ ...c, from: getPath(m, c.path) ?? null })).filter((c) => JSON.stringify(c.from) !== JSON.stringify(c.to));
+  if (!changes.length) return null;
+  const fields = resolveMissing(m, f).filter((p) => !asked.has(p));
+  fields.forEach((p) => asked.add(p));
+  return {
+    id,
+    kind: "fix",
+    ruleId: f.ruleId,
+    dataSheet: f.dataSheet,
+    severity: f.severity,
+    title,
+    location: f.location,
+    problem: `Not in the model yet (${f.missing?.map((k) => fieldLabel(k).toLowerCase()).join(", ") || "design data"}), so this can't be checked. Here is a design that meets the criteria.`,
+    action: partial.action,
+    changes,
+    layout: partial.layout,
+    fields: fields.map((p) => ({ path: p, label: fieldLabel(p), field: fieldKind(p), current: getPath(m, p) ?? null })),
+    notes: partial.notes ?? [],
+  };
+}
+
+// ----------------------------------------------------------- questions
+
+const AREA_KEYS = /^(sprinklered|hazardCategory|occupancy|ceilingHeight_ft|floorArea_ft2|smokeDetection|(sprinkler|storage|ignitableLiquids)\.\w+)$/;
+const PREFIX: [RegExp, string][] = [
+  [/^roof\./, "construction.roof."],
+  [/^exteriorWalls\./, "construction.exteriorWalls."],
+  [/^concealedSpaces\./, "construction.concealedSpaces."],
+];
+
+/** Turn a finding's "missing" keys into model paths. */
+export function resolveMissing(m: BuildingModel, f: Finding): Path[] {
+  const out: Path[] = [];
+  for (const key of f.missing ?? []) {
+    const ai = f.location ? m.areas.findIndex((a) => a.name === f.location) : -1;
+    const ti = f.location ? m.transformers.findIndex((t) => t.name === f.location) : -1;
+    const wi = f.location ? m.fireWalls.findIndex((w) => w.name === f.location) : -1;
+    if (ai >= 0 && AREA_KEYS.test(key)) out.push(ap(ai, key));
+    else if (ti >= 0) out.push(`transformers[${ti}].${key}`);
+    else if (key === "rating_hr" && wi >= 0) out.push(`fireWalls[${wi}].rating_hr`);
+    else if (key === "opening.rating_hr") {
+      m.fireWalls.forEach((w, wj) =>
+        w.openings.forEach((o, oj) => {
+          if (f.location === `${w.name} — ${o.type} ${o.id}`) out.push(`fireWalls[${wj}].openings[${oj}].rating_hr`);
+        }),
+      );
+    } else if (key.startsWith("areas[].")) {
+      const rel = key.slice("areas[].".length);
+      m.areas.forEach((a, j) => {
+        const relevant = rel.startsWith("sprinkler.") ? a.sprinklered : true;
+        if (relevant && getPath(a, rel) == null) out.push(ap(j, rel));
+      });
+    } else if (/^(site|construction|waterSupply|systems|criticalEquipment)\./.test(key)) out.push(key);
+    else {
+      const p = PREFIX.find(([re]) => re.test(key));
+      if (p) out.push(key.replace(p[0], p[1]));
+    }
+  }
+  return out.filter((p) => fieldKind(p).kind !== "other");
+}
+
+function infoFor(m: BuildingModel, f: Finding, asked: Set<Path>): Step | null {
+  const paths = resolveMissing(m, f).filter((p) => !asked.has(p));
+  if (!paths.length) return null;
+  paths.forEach((p) => asked.add(p));
+  return {
+    id: `info:${f.ruleId}:${f.location ?? ""}`,
+    kind: "info",
+    ruleId: f.ruleId,
+    dataSheet: f.dataSheet,
+    severity: f.severity,
+    title: f.title,
+    location: f.location,
+    problem: "This check can't run until these values are known.",
+    changes: [],
+    fields: paths.map((p) => ({ path: p, label: fieldLabel(p), field: fieldKind(p), current: getPath(m, p) ?? null })),
+    notes: [],
+  };
+}
+
+function dedupe(steps: Step[]): Step[] {
+  const seen = new Set<string>();
+  return steps.filter((s) => (seen.has(s.id) ? false : (seen.add(s.id), true)));
+}
+
+const round = (n: number) => Math.round(n * 10) / 10;

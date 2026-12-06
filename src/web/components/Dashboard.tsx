@@ -19,7 +19,7 @@ const VERDICT = {
   compliant: { title: "Meets all checked FM data sheet criteria", cls: "v-pass", icon: "✓" },
 } as const;
 
-export function Dashboard({ report, loaded, onEditModel }: { report: Report; loaded: LoadedModel; onEditModel: () => void }) {
+export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: Report; loaded: LoadedModel; onEditModel: () => void; onFixPlan: () => void }) {
   const [statusFilter, setStatusFilter] = useState<Status | "all" | "open">("open");
   const [categoryFilter, setCategoryFilter] = useState<Category | "all">("all");
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
@@ -57,6 +57,11 @@ export function Dashboard({ report, loaded, onEditModel }: { report: Report; loa
           </p>
         </div>
         <div className="verdict-actions">
+          {report.counts.fail + report.counts.warning + report.counts.unknown > 0 && (
+            <button className="btn primary" onClick={onFixPlan}>
+              {report.counts.fail + report.counts.warning > 0 ? "Get fixes" : "Fill in missing info"}
+            </button>
+          )}
           <button className="btn" onClick={onEditModel}>
             Edit model
           </button>

@@ -37,11 +37,12 @@ export function ImportPanel({ onLoaded }: { onLoaded: (l: LoadedModel) => void }
   async function readModelFile(name: string, text: string) {
     if (/\.ifc$/i.test(name) || text.startsWith("ISO-10303-21")) {
       setBusy("Reading IFC model…");
-      const { model, notes, stats } = parseIfc(text, name);
+      const { model, notes, stats, restored } = parseIfc(text, name);
       onLoaded({
         model,
+        ifcText: text,
         source: `${name} (IFC: ${stats.spaces} spaces, ${stats.fireWalls} fire walls, ${stats.sprinklers} sprinklers)`,
-        notes: [...notes, "IFC models rarely carry water supply, site hazard or sprinkler design data; fill these in on the Model tab."],
+        notes: restored ? notes : [...notes, "IFC models rarely carry water supply, site hazard or sprinkler design data; fill these in on the Model tab or answer them in the fix plan."],
       });
       return;
     }
