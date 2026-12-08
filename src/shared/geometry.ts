@@ -1,0 +1,108 @@
+/** Small 2D geometry helpers for room footprints (feet, plan view). */
+
+export interface Pt {
+  x_ft: number;
+  y_ft: number;
+}
+
+export function polygonArea(p: Pt[]): number {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const q = p[i];
+    const r = p[(i + 1) % p.length];
+    a += q.x_ft * r.y_ft - r.x_ft * q.y_ft;
+  }
+  return a / 2; // signed: positive when counter-clockwise
+}
+
+export function centroid(p: Pt[]): Pt {
+  const a = polygonArea(p);
+  if (Math.abs(a) < 1e-9) return { x_ft: avg(p.map((q) => q.x_ft)), y_ft: avg(p.map((q) => q.y_ft)) };
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < p.length; i++) {
+    const q = p[i];
+    const r = p[(i + 1) % p.length];
+    const k = q.x_ft * r.y_ft - r.x_ft * q.y_ft;
+    cx += (q.x_ft + r.x_ft) * k;
+    cy += (q.y_ft + r.y_ft) * k;
+  }
+  return { x_ft: cx / (6 * a), y_ft: cy / (6 * a) };
+}
+
+export function pointInPolygon(pt: Pt, p: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const a = p[i];
+    const b = p[j];
+    if (a.y_ft > pt.y_ft !== b.y_ft > pt.y_ft && pt.x_ft < ((b.x_ft - a.x_ft) * (pt.y_ft - a.y_ft)) / (b.y_ft - a.y_ft) + a.x_ft) inside = !inside;
+  }
+  return inside;
+}
+
+/** Sutherland–Hodgman clip of any simple polygon against an axis-aligned rectangle. */
+export function clipToRect(p: Pt[], x0: number, y0: number, x1: number, y1: number): Pt[] {
+  type Edge = [(q: Pt) => boolean, (a: Pt, b: Pt) => Pt];
+  const atX = (x: number) => (a: Pt, b: Pt) => ({ x_ft: x, y_ft: a.y_ft + ((b.y_ft - a.y_ft) * (x - a.x_ft)) / (b.x_ft - a.x_ft) });
+  const atY = (y: number) => (a: Pt, b: Pt) => ({ x_ft: a.x_ft + ((b.x_ft - a.x_ft) * (y - a.y_ft)) / (b.y_ft - a.y_ft), y_ft: y });
+  const edges: Edge[] = [
+    [(q) => q.x_ft >= x0, atX(x0)],
+    [(q) => q.x_ft <= x1, atX(x1)],
+    [(q) => q.y_ft >= y0, atY(y0)],
+    [(q) => q.y_ft <= y1, atY(y1)],
+  ];
+  let out = p;
+  for (const [inside, cross] of edges) {
+    const input = out;
+    out = [];
+    for (let i = 0; i < input.length; i++) {
+      const cur = input[i];
+      const prev = input[(i + input.length - 1) % input.length];
+      if (inside(cur)) {
+        if (!inside(prev)) out.push(cross(prev, cur));
+        out.push(cur);
+      } else if (inside(prev)) out.push(cross(prev, cur));
+    }
+    if (!out.length) return [];
+  }
+  return out;
+}
+
+export const rotate = (q: Pt, angle: number): Pt => {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return { x_ft: q.x_ft * c - q.y_ft * s, y_ft: q.x_ft * s + q.y_ft * c };
+};
+
+/** Direction (radians) of the polygon's longest edge, folded into [0, π/2). */
+export function dominantAngle(p: Pt[]): number {
+  let best = 0;
+  let angle = 0;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i];
+    const b = p[(i + 1) % p.length];
+    const len = Math.hypot(b.x_ft - a.x_ft, b.y_ft - a.y_ft);
+    if (len > best) {
+      best = len;
+      angle = Math.atan2(b.y_ft - a.y_ft, b.x_ft - a.x_ft);
+    }
+  }
+  const q = Math.PI / 2;
+  const folded = ((angle % q) + q) % q;
+  return Math.abs(folded - q) < 1e-6 ? 0 : folded;
+}
+
+export function bbox(p: Pt[]) {
+  const xs = p.map((q) => q.x_ft);
+  const ys = p.map((q) => q.y_ft);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+export const rectangle = (w: number, l: number): Pt[] => [
+  { x_ft: 0, y_ft: 0 },
+  { x_ft: w, y_ft: 0 },
+  { x_ft: w, y_ft: l },
+  { x_ft: 0, y_ft: l },
+];
+
+const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1);

@@ -1,3 +1,4 @@
+import { pointInPolygon, polygonArea, type Pt } from "../geometry";
 import { emptyArea, emptyModel, emptySprinkler, normalizeModel, type Area, type BuildingModel, type FireWall } from "../model";
 
 /**
@@ -159,23 +160,53 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     for (const e of (rel.args[4] as unknown[]) ?? []) if (isRef(e)) containedIn.set(e.ref, struct.ref);
   }
 
-  // ---- spaces -> areas ----
+  // ---- geometry: placements, space outlines, sprinkler positions ----
+  const geo = makeGeometry(get);
+  const spaces = all("IFCSPACE");
+  const spaceGeo = new Map<number, { xf: Xf; local: Pt[]; world: Pt[]; depth: number | null }>();
+  for (const sp of spaces) {
+    const xf = geo.placement(sp.args[5]);
+    const shape = geo.footprint(sp.args[6]);
+    if (!shape || shape.points.length < 3) continue;
+    spaceGeo.set(sp.id, { xf, local: shape.points, world: shape.points.map((q) => apply(xf, q)), depth: shape.depth });
+  }
+
+  // ---- sprinklers: by containment, or by position inside a space outline ----
   const sprinklers = all("IFCFIRESUPPRESSIONTERMINAL", "IFCFIRESUPPRESSIONTERMINALTYPE").filter((e) => e.type === "IFCFIRESUPPRESSIONTERMINAL");
   const sprinklersBySpace = new Map<number, number>();
+  const positionsBySpace = new Map<number, Pt[]>();
+  let located = 0;
   for (const s of sprinklers) {
-    const parent = containedIn.get(s.id);
-    if (parent !== undefined) sprinklersBySpace.set(parent, (sprinklersBySpace.get(parent) ?? 0) + 1);
+    const world = isRef(s.args[5]) ? apply(geo.placement(s.args[5]), { x_ft: 0, y_ft: 0 }) : null;
+    let parent = containedIn.get(s.id);
+    if ((parent === undefined || !spaceGeo.has(parent)) && world) {
+      for (const [id, g] of spaceGeo) if (pointInPolygon(world, g.world)) parent = id;
+    }
+    if (parent === undefined) continue;
+    sprinklersBySpace.set(parent, (sprinklersBySpace.get(parent) ?? 0) + 1);
+    const g = spaceGeo.get(parent);
+    if (g && world) {
+      const local = apply(invert(g.xf), world);
+      positionsBySpace.set(parent, [...(positionsBySpace.get(parent) ?? []), { x_ft: round(local.x_ft * lengthToFt, 1), y_ft: round(local.y_ft * lengthToFt, 1) }]);
+      located++;
+    }
   }
-  const spaces = all("IFCSPACE");
+
+  // ---- spaces -> areas ----
   for (const sp of spaces) {
     const name = [str(sp.args[2]), str(sp.args[7])].filter(Boolean).join(" — ") || `Space #${sp.id}`;
     const area: Area = emptyArea(`space-${sp.id}`, name);
+    const g = spaceGeo.get(sp.id);
+    if (g) area.footprint = g.local.map((q) => ({ x_ft: round(q.x_ft * lengthToFt, 1), y_ft: round(q.y_ft * lengthToFt, 1) }));
     const floorArea = num(prop(sp.id, "NetFloorArea", "GrossFloorArea", "Area"));
     if (floorArea !== null) area.floorArea_ft2 = round(floorArea * areaToFt2);
-    const height = num(prop(sp.id, "FinishCeilingHeight", "Height", "ClearHeight", "GrossHeight"));
+    else if (area.footprint) area.floorArea_ft2 = round(Math.abs(polygonArea(area.footprint)));
+    const height = num(prop(sp.id, "FinishCeilingHeight", "Height", "ClearHeight", "GrossHeight")) ?? g?.depth ?? null;
     if (height !== null) area.ceilingHeight_ft = round(height * lengthToFt, 1);
     const spr = prop(sp.id, "SprinklerProtection", "SprinklerProtectionAutomatic");
     const count = sprinklersBySpace.get(sp.id) ?? 0;
+    const positions = positionsBySpace.get(sp.id);
+    if (positions?.length) area.existingSprinklers = positions;
     if (typeof spr === "boolean") area.sprinklered = spr;
     else if (count > 0) area.sprinklered = true;
     if (area.sprinklered) {
@@ -188,6 +219,8 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     area.occupancy = guessOccupancy(`${name} ${str(prop(sp.id, "OccupancyType", "Category")) ?? ""}`);
     model.areas.push(area);
   }
+  if (spaceGeo.size) notes.push(`Read the plan outline of ${spaceGeo.size} of ${spaces.length} spaces from their geometry.`);
+  if (located) notes.push(`Located ${located} sprinkler terminals in their spaces; sprinkler layouts keep them and fill the gaps.`);
   if (!spaces.length) notes.push("No IfcSpace entities found; add the building's areas manually.");
   if (sprinklers.length) notes.push(`Counted ${sprinklers.length} sprinkler terminals; coverage per sprinkler estimated from space area ÷ count.`);
 
@@ -465,3 +498,124 @@ function detectAreaFactor(units: Entity[], lengthToFt: number): number {
 }
 
 const round = (n: number, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
+
+// ---------------------------------------------------------------- geometry
+
+/** 2D affine transform in file length units: x' = a·x + c·y + tx, y' = b·x + d·y + ty. */
+type Xf = { a: number; b: number; c: number; d: number; tx: number; ty: number };
+const IDENTITY: Xf = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+
+const compose = (p: Xf, q: Xf): Xf => ({
+  a: p.a * q.a + p.c * q.b,
+  b: p.b * q.a + p.d * q.b,
+  c: p.a * q.c + p.c * q.d,
+  d: p.b * q.c + p.d * q.d,
+  tx: p.a * q.tx + p.c * q.ty + p.tx,
+  ty: p.b * q.tx + p.d * q.ty + p.ty,
+});
+const apply = (t: Xf, p: Pt): Pt => ({ x_ft: t.a * p.x_ft + t.c * p.y_ft + t.tx, y_ft: t.b * p.x_ft + t.d * p.y_ft + t.ty });
+function invert(t: Xf): Xf {
+  const det = t.a * t.d - t.b * t.c || 1;
+  const a = t.d / det;
+  const b = -t.b / det;
+  const c = -t.c / det;
+  const d = t.a / det;
+  return { a, b, c, d, tx: -(a * t.tx + c * t.ty), ty: -(b * t.tx + d * t.ty) };
+}
+
+/**
+ * Plan-view geometry from IFC: local placement chains (rotation about Z only)
+ * and space outlines from extruded profiles or footprint polylines.
+ * Coordinates stay in file length units; the caller converts to feet.
+ */
+function makeGeometry(get: (r: unknown) => Entity | undefined) {
+  const coords = (r: unknown): number[] => {
+    const e = get(r);
+    return Array.isArray(e?.args[0]) ? (e!.args[0] as unknown[]).map((v) => num(v) ?? 0) : [0, 0, 0];
+  };
+  const axis = (r: unknown): Xf => {
+    const e = get(r);
+    if (!e) return IDENTITY;
+    const [x, y] = coords(e.args[0]);
+    const refArg = e.type === "IFCAXIS2PLACEMENT2D" ? e.args[1] : e.args[2];
+    const ref = get(refArg);
+    let [dx, dy] = ref && Array.isArray(ref.args[0]) ? (ref.args[0] as unknown[]).map((v) => num(v) ?? 0) : [1, 0];
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    return { a: dx, b: dy, c: -dy, d: dx, tx: x ?? 0, ty: y ?? 0 };
+  };
+  const cache = new Map<number, Xf>();
+  const placement = (r: unknown, depth = 0): Xf => {
+    const e = get(r);
+    if (!e || e.type !== "IFCLOCALPLACEMENT" || depth > 50) return IDENTITY;
+    const hit = cache.get(e.id);
+    if (hit) return hit;
+    const xf = compose(placement(e.args[0], depth + 1), axis(e.args[1]));
+    cache.set(e.id, xf);
+    return xf;
+  };
+  const curve = (r: unknown): Pt[] | null => {
+    const e = get(r);
+    if (!e) return null;
+    if (e.type === "IFCPOLYLINE") return ((e.args[0] as unknown[]) ?? []).map((p) => coords(p)).map(([x, y]) => ({ x_ft: x, y_ft: y }));
+    if (e.type === "IFCINDEXEDPOLYCURVE") {
+      const list = get(e.args[0]);
+      return ((list?.args[0] as unknown[][]) ?? []).map((c) => ({ x_ft: num(c[0]) ?? 0, y_ft: num(c[1]) ?? 0 }));
+    }
+    return null;
+  };
+  const profile = (r: unknown): Pt[] | null => {
+    const e = get(r);
+    if (!e) return null;
+    if (e.type === "IFCRECTANGLEPROFILEDEF") {
+      const w = num(e.args[3]) ?? 0;
+      const h = num(e.args[4]) ?? 0;
+      const xf = axis(e.args[2]);
+      return [
+        [-w / 2, -h / 2],
+        [w / 2, -h / 2],
+        [w / 2, h / 2],
+        [-w / 2, h / 2],
+      ].map(([x, y]) => apply(xf, { x_ft: x, y_ft: y }));
+    }
+    if (e.type === "IFCARBITRARYCLOSEDPROFILEDEF" || e.type === "IFCARBITRARYPROFILEDEFWITHVOIDS") return curve(e.args[2]);
+    return null;
+  };
+  const item = (r: unknown, depth = 0): { points: Pt[]; depth: number | null } | null => {
+    const e = get(r);
+    if (!e || depth > 10) return null;
+    if (e.type === "IFCEXTRUDEDAREASOLID") {
+      const pts = profile(e.args[0]);
+      return pts ? { points: pts.map((p) => apply(axis(e.args[1]), p)), depth: num(e.args[3]) } : null;
+    }
+    if (e.type === "IFCBOOLEANCLIPPINGRESULT" || e.type === "IFCBOOLEANRESULT") return item(e.args[1], depth + 1);
+    if (e.type === "IFCPOLYLINE" || e.type === "IFCINDEXEDPOLYCURVE") {
+      const pts = curve(r);
+      return pts ? { points: pts, depth: null } : null;
+    }
+    if (e.type === "IFCGEOMETRICCURVESET") for (const x of (e.args[0] as unknown[]) ?? []) {
+      const got = item(x, depth + 1);
+      if (got) return got;
+    }
+    return null;
+  };
+  const footprint = (r: unknown): { points: Pt[]; depth: number | null } | null => {
+    const shape = get(r);
+    if (!shape) return null;
+    let found: { points: Pt[]; depth: number | null } | null = null;
+    for (const rep of (shape.args[2] as unknown[]) ?? []) {
+      const re = get(rep);
+      for (const it of (re?.args[3] as unknown[]) ?? []) {
+        const got = item(it);
+        // Prefer a solid (it carries the height) over a footprint curve.
+        if (got && (!found || (found.depth === null && got.depth !== null))) found = got;
+      }
+    }
+    if (!found) return null;
+    const pts = found.points;
+    if (pts.length > 1 && Math.hypot(pts[0].x_ft - pts.at(-1)!.x_ft, pts[0].y_ft - pts.at(-1)!.y_ft) < 1e-6) pts.pop();
+    return found;
+  };
+  return { placement, footprint };
+}

@@ -16,7 +16,11 @@ Every check returns **Passes**, **Fails**, **Warning**, or **Needs info**. A mis
 From the dashboard, **Get fixes** opens a step-by-step plan, one item at a time, worst first:
 
 - **Proposed fix** — for each failing check, the concrete change that makes it pass (a 3-hr door, a Class 1-105 roof, a fire pump, moving a transformer…) with a before/after table. Accept or skip.
-- **Sprinkler design** — for unsprinklered areas, or sprinklered areas with no design on file, a full design (type, system, K-factor, density/area, spacing) and a **sprinkler layout** drawn on the room: a grid within the DS 2-0 spacing and coverage limits, half a spacing from the walls. Enter the room's width and length to lay out the real room instead of an assumed square, or enter the existing design instead.
+- **Sprinkler design** — for unsprinklered areas, or sprinklered areas with no design on file, a full design (type, system, K-factor, density/area, spacing) and a **sprinkler layout** drawn on the room. How the layout is placed:
+  - **Room shape**: the space outline from the IFC geometry (extruded rectangle or polyline profiles, footprint curves, rotated placements); else width × length; else a rectangle of the floor area with proportions typical for the occupancy (2:1 warehouse, 1.6:1 plant, 1.5:1 office…). You can type the real width and length in the step.
+  - **Existing sprinklers**: terminals in the IFC are located in their spaces and kept; only the gaps are filled.
+  - **Grid**: turned to run parallel to the longest wall. Uniform grids of several sizes are compared with grids whose lines fall on the room's corners (even spacing within each part of an L- or T-shaped room). The fewest sprinklers that keep spacing, coverage per sprinkler, minimum distance and half-spacing-to-walls within the DS 2-0 limits wins. A sprinkler pushed off the grid by an odd wall counts as two, because it breaks the branch-line pattern.
+  - Or enter the existing design instead.
 - **Needs info** — questions for anything a check can't run without, as typed inputs.
 
 The plan is rebuilt after every answer, so later steps follow from earlier ones. At the end, export:
@@ -24,7 +28,7 @@ The plan is rebuilt after every answer, so later steps follow from earlier ones.
 - **JSON** — the updated building model.
 - **IFC** — for an IFC import, the original file with proposed `IfcFireSuppressionTerminal`s (or `IfcFlowTerminal` in IFC2x3) placed in their spaces and `FM_Compliance` property sets added; nothing existing is changed. For a JSON import, a new IFC4 file with a space per area. Both carry the full model in `FM_Compliance.ModelJSON` on the building, so re-importing restores every value; re-exporting replaces the earlier additions instead of duplicating them.
 
-Layouts are schematic: they ignore obstructions, beams and the actual room shape, and positions are relative to each space's placement origin. A sprinkler designer must lay out and hydraulically calculate the real system.
+Layouts don't account for beams, ducts, lights or other obstructions, and positions are in each space's own coordinates. A sprinkler designer must lay out and hydraulically calculate the real system.
 
 ## Running it
 
@@ -89,7 +93,8 @@ src/shared/rules/*.ts        the checks
 src/shared/engine.ts         runs checks, scores, verdict
 src/shared/importers/ifc.ts  IFC STEP reader
 src/shared/remediation.ts    fix plan: fixes, design suggestions, questions
-src/shared/layout.ts         sprinkler grid layout
+src/shared/layout.ts         sprinkler placement
+src/shared/geometry.ts       polygon helpers
 src/shared/exporters/ifc.ts  IFC writer (augment original or generate IFC4)
 server/                      Express server (serves the built app)
 src/web/                     React dashboard

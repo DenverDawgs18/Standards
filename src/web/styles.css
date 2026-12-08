@@ -265,3 +265,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .room-size > .small { flex-basis: 100%; color: var(--ink-2); }
 .room-size .field input { width: 110px; }
 .warn-text { color: var(--warning-text); flex-basis: 100%; }
+.layout .room.assumed { stroke-dasharray: 6 4; }
+.layout .spr-existing { fill: var(--surface); stroke: var(--ink-3); stroke-width: 1.5; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; color: var(--ink-2); }
+.legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
+.legend .dot.new { background: var(--accent); }
+.legend .dot.existing { background: var(--surface); border: 1.5px solid var(--ink-3); box-sizing: border-box; }

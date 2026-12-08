@@ -80,7 +80,91 @@ describe("sprinkler layout", () => {
     expect(l.spacingY_ft).toBeLessThanOrEqual(lim.maxSpacing_ft);
     expect(l.coverage_ft2).toBeLessThanOrEqual(lim.maxCoverage_ft2);
     expect(l.positions).toHaveLength(l.columns * l.rows);
-    expect(l.assumedSquare).toBe(false);
+    expect(l.basis).toBe("dimensions");
+  });
+});
+
+describe("sprinkler placement", () => {
+  const lim = spacingLimits("standard-spray", "HC-2", 20);
+  const lShape = [
+    { x_ft: 0, y_ft: 0 },
+    { x_ft: 120, y_ft: 0 },
+    { x_ft: 120, y_ft: 60 },
+    { x_ft: 50, y_ft: 60 },
+    { x_ft: 50, y_ft: 100 },
+    { x_ft: 0, y_ft: 100 },
+  ];
+  const inside = (p: { x_ft: number; y_ft: number }, poly: typeof lShape) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [a, b] = [poly[i], poly[j]];
+      if (a.y_ft > p.y_ft !== b.y_ft > p.y_ft && p.x_ft < ((b.x_ft - a.x_ft) * (p.y_ft - a.y_ft)) / (b.y_ft - a.y_ft) + a.x_ft) c = !c;
+    }
+    return c;
+  };
+
+  it("fills an L-shaped room on a corner-aligned grid with every sprinkler inside", () => {
+    const l = layoutSprinklers({ ...emptyArea("a", "L"), footprint: lShape }, lim)!;
+    expect(l.basis).toBe("geometry");
+    expect(l.positions.every((p) => inside(p, lShape))).toBe(true);
+    expect(l.coverage_ft2).toBeLessThanOrEqual(lim.maxCoverage_ft2);
+    expect(l.minDistance_ft!).toBeGreaterThanOrEqual(lim.minSpacing_ft);
+    // close to the theoretical minimum (area ÷ max coverage)
+    expect(l.positions.length).toBeLessThanOrEqual(Math.ceil((120 * 60 + 50 * 40) / lim.maxCoverage_ft2) * 1.25);
+    // within half a spacing of each wall: every point of the room is near a sprinkler
+    for (let x = 0.5; x < 120; x += 3)
+      for (let y = 0.5; y < 100; y += 3) {
+        const p = { x_ft: x, y_ft: y };
+        if (!inside(p, lShape)) continue;
+        const d = Math.min(...l.positions.map((q) => Math.max(Math.abs(q.x_ft - x), Math.abs(q.y_ft - y))));
+        expect(d).toBeLessThanOrEqual(lim.maxSpacing_ft / 2 + 1e-6);
+      }
+  });
+
+  it("turns the grid to follow a rotated room", () => {
+    const a = (30 * Math.PI) / 180;
+    const rot = (x: number, y: number) => ({ x_ft: x * Math.cos(a) - y * Math.sin(a), y_ft: x * Math.sin(a) + y * Math.cos(a) });
+    const room = [rot(0, 0), rot(80, 0), rot(80, 40), rot(0, 40)];
+    const l = layoutSprinklers({ ...emptyArea("a", "R"), footprint: room }, lim)!;
+    expect(l.rotation_deg).toBeCloseTo(30, 0);
+    expect(l.adjusted).toBe(0);
+    expect(l.positions.every((p) => inside(p, room))).toBe(true);
+  });
+
+  it("keeps existing sprinklers and only fills the gaps", () => {
+    const base = { ...emptyArea("a", "Hall"), width_ft: 60, length_ft: 40 };
+    const full = layoutSprinklers(base, lim)!;
+    const existing = full.positions.slice(0, 6);
+    const l = layoutSprinklers({ ...base, existingSprinklers: existing }, lim)!;
+    expect(l.existing).toHaveLength(6);
+    expect(l.positions.length).toBe(full.positions.length - 6);
+    expect(l.minDistance_ft!).toBeGreaterThanOrEqual(lim.minSpacing_ft);
+  });
+
+  it("guesses room proportions from occupancy when size is unknown", () => {
+    const l = layoutSprinklers({ ...emptyArea("w", "Store"), occupancy: "warehouse", floorArea_ft2: 20000 }, lim)!;
+    expect(l.basis).toBe("assumed");
+    expect(l.assumedAspect).toBe(2);
+    expect(l.width_ft / l.length_ft).toBeCloseTo(2, 1);
+  });
+
+  it("reads space outlines and sprinkler positions from IFC geometry", () => {
+    const { model } = parseIfc(ifcText);
+    const hall = model.areas.find((a) => a.name.includes("Production Hall"))!;
+    expect(hall.footprint).toHaveLength(6); // L-shape
+    expect(hall.existingSprinklers).toHaveLength(2);
+    expect(hall.existingSprinklers![0].x_ft).toBeCloseTo(5.7, 1);
+    const office = model.areas.find((a) => a.name.includes("Office"))!;
+    // rotated by its placement, but the outline is in the room's own frame
+    expect(office.footprint!.map((p) => [p.x_ft, p.y_ft])).toEqual([
+      [0, 0],
+      [57.4, 0],
+      [57.4, 65.6],
+      [0, 65.6],
+    ]);
+    const store = model.areas.find((a) => a.name.includes("Paint Store"))!;
+    expect(store.footprint).toHaveLength(4); // indexed poly curve
+    expect(store.ceilingHeight_ft).toBeCloseTo(13.1, 1); // from extrusion depth
   });
 });
 

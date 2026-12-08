@@ -78,10 +78,18 @@ export const Area = z.object({
   storage: Storage.nullable(),
   ignitableLiquids: IgnitableLiquids.nullable(),
   smokeDetection: bool,
+  footprint: z
+    .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
+    .nullable()
+    .describe("Room outline in plan (ft, in the room's own coordinates); read from IFC geometry"),
+  existingSprinklers: z
+    .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
+    .nullable()
+    .describe("Sprinklers already installed or designed, in the same coordinates as the footprint"),
   proposedSprinklers: z
     .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
     .nullable()
-    .describe("Sprinkler positions proposed by the fix plan, measured from the room's corner"),
+    .describe("Sprinkler positions proposed by the fix plan, in the same coordinates as the footprint (or from the room's corner)"),
 });
 export type Area = z.infer<typeof Area>;
 
@@ -238,6 +246,8 @@ export function emptyArea(id: string, name: string): Area {
     storage: null,
     ignitableLiquids: null,
     smokeDetection: null,
+    footprint: null,
+    existingSprinklers: null,
     proposedSprinklers: null,
   };
 }

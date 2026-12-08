@@ -160,18 +160,18 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
   if (layout) {
     s.push(
       set("maxSpacing_ft", Math.max(layout.spacingX_ft, layout.spacingY_ft)),
-      set("minSpacing_ft", layout.positions.length > 1 ? Math.min(...[layout.columns > 1 ? layout.spacingX_ft : Infinity, layout.rows > 1 ? layout.spacingY_ft : Infinity].filter(Number.isFinite)) : null),
+      set("minSpacing_ft", layout.minDistance_ft),
       set("maxCoveragePerSprinkler_ft2", layout.coverage_ft2),
     );
     changes.push(set(ap(i, "proposedSprinklers"), layout.positions));
-    if (layout.assumedSquare) notes.push("Room dimensions are unknown, so the layout assumes a square room of the same floor area. Add width and length for an exact layout.");
+    notes.push(...layoutNotes(layout));
   } else {
     s.push(set("maxSpacing_ft", limits.maxSpacing_ft), set("maxCoveragePerSprinkler_ft2", limits.maxCoverage_ft2));
     notes.push("Floor area is unknown, so no layout could be drawn; spacing is set to the DS 2-0 maximum.");
   }
   changes.push(...s.map((c) => set(ap(i, `sprinkler.${c.path}`), c.to)));
   return {
-    action: `Provide ${type === "esfr" ? "ESFR" : type === "control-mode-storage" ? "control-mode storage" : "standard-spray"} sprinklers on a ${system} system${layout ? `: ${layout.positions.length} sprinklers at ${layout.spacingX_ft} × ${layout.spacingY_ft} ft` : ""}.`,
+    action: `Provide ${type === "esfr" ? "ESFR" : type === "control-mode-storage" ? "control-mode storage" : "standard-spray"} sprinklers on a ${system} system${layout ? `: ${describeLayout(layout)}` : ""}.`,
     changes,
     layout: layout ? { ...layout, areaName: a.name } : undefined,
     notes,
@@ -197,19 +197,23 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   "sprinkler-spacing": ({ m, i, area }) => {
     if (!area?.sprinkler?.sprinklerType || !area.hazardCategory) return null;
     const limits = spacingLimits(area.sprinkler.sprinklerType, area.hazardCategory, area.ceilingHeight_ft);
-    const layout = layoutSprinklers(area, limits);
+    // The existing sprinklers are what fails here, so lay the room out from scratch.
+    const layout = layoutSprinklers({ ...area, existingSprinklers: null }, limits);
     if (!layout)
       return { action: "Reduce spacing to the DS 2-0 limits.", changes: [set(ap(i, "sprinkler.maxSpacing_ft"), limits.maxSpacing_ft), set(ap(i, "sprinkler.maxCoveragePerSprinkler_ft2"), limits.maxCoverage_ft2)], notes: ["Floor area unknown: no layout drawn."] };
     return {
-      action: `Re-lay out ${layout.positions.length} sprinklers at ${layout.spacingX_ft} × ${layout.spacingY_ft} ft (≤ ${limits.maxSpacing_ft} ft, ≤ ${limits.maxCoverage_ft2} ft² each).`,
+      action: `Re-lay out the room: ${describeLayout(layout)} (≤ ${limits.maxSpacing_ft} ft, ≤ ${limits.maxCoverage_ft2} ft² each).`,
       changes: [
         set(ap(i, "sprinkler.maxSpacing_ft"), Math.max(layout.spacingX_ft, layout.spacingY_ft)),
-        set(ap(i, "sprinkler.minSpacing_ft"), Math.max(limits.minSpacing_ft, Math.min(layout.spacingX_ft, layout.spacingY_ft))),
+        set(ap(i, "sprinkler.minSpacing_ft"), layout.minDistance_ft),
         set(ap(i, "sprinkler.maxCoveragePerSprinkler_ft2"), layout.coverage_ft2),
         set(ap(i, "proposedSprinklers"), layout.positions),
       ],
       layout: { ...layout, areaName: area.name },
-      notes: layout.assumedSquare ? ["Room dimensions are unknown, so the layout assumes a square room. Add width and length for an exact layout."] : [],
+      notes: [
+        ...(area.existingSprinklers?.length ? [`Replaces the ${area.existingSprinklers.length} sprinklers now in the room; remove them from the model when the new ones go in.`] : []),
+        ...layoutNotes(layout),
+      ],
     };
   },
   "nonstorage-design-density": ({ i, area }) => {
@@ -366,6 +370,27 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     return { action: `Relocate the transformer at least ${req} ft from the building.`, changes: [set(`transformers[${ti}].distanceToBuilding_ft`, req)] };
   },
 };
+
+function describeLayout(l: SprinklerLayout): string {
+  const grid = `${l.snapped ? "corner-aligned " : ""}grid of at most ${l.spacingX_ft} × ${l.spacingY_ft} ft`;
+  if (l.existing.length) return `${l.positions.length} new sprinklers added to the ${l.existing.length} already there, on a ${grid}`;
+  return `${l.positions.length} sprinklers on a ${grid}`;
+}
+
+/** Plain-language notes on how the layout was arrived at. */
+export function layoutNotes(l: SprinklerLayout): string[] {
+  const out: string[] = [];
+  if (l.basis === "geometry") out.push("Laid out on the room outline from the IFC model.");
+  if (l.basis === "assumed")
+    out.push(
+      `Room size is unknown, so the layout assumes a ${l.assumedAspect}:1 room of the same floor area (typical for this occupancy). Enter width and length, or import an IFC with space geometry, for an exact layout.`,
+    );
+  if (l.snapped) out.push("Grid lines fall on the room's corners, with even spacing within each part of the room, so every sprinkler sits on a regular branch line.");
+  if (l.rotation_deg) out.push(`Grid turned ${l.rotation_deg}° to run parallel to the longest wall.`);
+  if (l.adjusted) out.push(`${l.adjusted} sprinkler${l.adjusted === 1 ? "" : "s"} moved off the grid to sit inside the room's irregular edges.`);
+  if (l.existing.length) out.push(`The ${l.existing.length} existing sprinklers are kept; grid cells they already cover get no new sprinkler. Check the spacing between old and new heads on site.`);
+  return out;
+}
 
 // --------------------------------------------- suggestions for unknowns
 

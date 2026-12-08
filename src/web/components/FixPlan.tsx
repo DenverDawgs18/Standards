@@ -181,7 +181,7 @@ function StepCard(props: {
             <strong>Change:</strong> {step.action}
           </p>
           {step.layout && <LayoutView layout={step.layout} />}
-          {step.layout?.assumedSquare && <RoomSize model={model} areaName={step.layout.areaName} onSet={props.onRefine} />}
+          {step.layout?.basis === "assumed" && <RoomSize model={model} areaName={step.layout.areaName} onSet={props.onRefine} />}
           <table className="changes">
             <thead>
               <tr>
@@ -313,45 +313,63 @@ function RoomSize({ model, areaName, onSet }: { model: BuildingModel; areaName: 
   );
 }
 
-/** Plan view of the room with the proposed sprinkler grid. */
+/** Plan view of the room outline with existing and proposed sprinklers. */
 function LayoutView({ layout }: { layout: NonNullable<Step["layout"]> }) {
-  const W = 520;
+  const pts = [...layout.outline, ...layout.positions, ...layout.existing];
+  const x0 = Math.min(...pts.map((p) => p.x_ft));
+  const y0 = Math.min(...pts.map((p) => p.y_ft));
+  const bw = Math.max(...pts.map((p) => p.x_ft)) - x0 || 1;
+  const bh = Math.max(...pts.map((p) => p.y_ft)) - y0 || 1;
   const pad = 28;
-  const scale = Math.min((W - pad * 2) / layout.width_ft, 340 / layout.length_ft);
-  const w = layout.width_ft * scale;
-  const h = layout.length_ft * scale;
+  const scale = Math.min(464 / bw, 340 / bh);
+  const w = bw * scale;
+  const h = bh * scale;
+  // Plan view: y up, like a drawing.
+  const X = (x: number) => pad + (x - x0) * scale;
+  const Y = (y: number) => pad + h - (y - y0) * scale;
   const r = Math.max(1.4, Math.min(5, (Math.min(layout.spacingX_ft, layout.spacingY_ft) * scale) / 4));
-  const many = layout.positions.length > 400;
+  const outline = layout.outline.map((p) => `${X(p.x_ft)},${Y(p.y_ft)}`).join(" ");
+  const total = layout.positions.length + layout.existing.length;
   return (
     <figure className="layout">
-      <svg viewBox={`0 0 ${w + pad * 2} ${h + pad * 2}`} role="img" aria-label={`Sprinkler layout for ${layout.areaName}: ${layout.columns} by ${layout.rows} grid`}>
-        <rect x={pad} y={pad} width={w} height={h} className="room" />
-        {layout.positions.map((p, i) => (
-          <circle key={i} cx={pad + p.x_ft * scale} cy={pad + p.y_ft * scale} r={r} className="spr" />
+      <svg viewBox={`0 0 ${w + pad * 2} ${h + pad * 2}`} role="img" aria-label={`Sprinkler layout for ${layout.areaName}: ${layout.positions.length} new and ${layout.existing.length} existing sprinklers`}>
+        <polygon points={outline} className={`room ${layout.basis === "assumed" ? "assumed" : ""}`} />
+        {layout.existing.map((p, i) => (
+          <circle key={`e${i}`} cx={X(p.x_ft)} cy={Y(p.y_ft)} r={r} className="spr-existing" />
         ))}
-        {!many && layout.positions.length > 1 && layout.columns > 1 && (
-          <g className="dim">
-            <line x1={pad + layout.positions[0].x_ft * scale} x2={pad + layout.positions[1].x_ft * scale} y1={pad - 10} y2={pad - 10} />
-            <text x={pad + ((layout.positions[0].x_ft + layout.positions[1].x_ft) / 2) * scale} y={pad - 14} textAnchor="middle">
-              {layout.spacingX_ft} ft
-            </text>
-          </g>
-        )}
+        {layout.positions.map((p, i) => (
+          <circle key={i} cx={X(p.x_ft)} cy={Y(p.y_ft)} r={r} className="spr" />
+        ))}
         <text x={pad + w / 2} y={h + pad * 2 - 8} textAnchor="middle" className="axis-label">
-          {layout.width_ft} ft
+          {round1(bw)} ft
         </text>
         <text x={12} y={pad + h / 2} textAnchor="middle" className="axis-label" transform={`rotate(-90 12 ${pad + h / 2})`}>
-          {layout.length_ft} ft
+          {round1(bh)} ft
         </text>
       </svg>
+      <div className="legend small">
+        <span>
+          <i className="dot new" aria-hidden /> New ({layout.positions.length})
+        </span>
+        {layout.existing.length > 0 && (
+          <span>
+            <i className="dot existing" aria-hidden /> Existing ({layout.existing.length})
+          </span>
+        )}
+        <span className="muted">
+          {layout.basis === "geometry" ? "Outline from IFC" : layout.basis === "dimensions" ? "Outline from width × length" : `Assumed ${layout.assumedAspect}:1 outline`}
+        </span>
+      </div>
       <figcaption className="small muted">
-        {layout.areaName}: {layout.positions.length} sprinklers, {layout.columns} × {layout.rows} grid at {layout.spacingX_ft} × {layout.spacingY_ft} ft, {layout.coverage_ft2} ft² each (limit{" "}
-        {layout.limits.maxSpacing_ft} ft / {layout.limits.maxCoverage_ft2} ft²). Half a spacing from the walls.
-        {layout.assumedSquare && " Square room assumed: room size unknown."}
+        {layout.areaName}: {total} sprinklers on a {layout.spacingX_ft} × {layout.spacingY_ft} ft grid{layout.rotation_deg ? ` turned ${layout.rotation_deg}°` : ""}, at most{" "}
+        {layout.coverage_ft2} ft² each{layout.minDistance_ft !== null ? `, at least ${layout.minDistance_ft} ft apart` : ""} (limits {layout.limits.maxSpacing_ft} ft spacing,{" "}
+        {layout.limits.maxCoverage_ft2} ft² each, {layout.limits.minSpacing_ft} ft minimum). No more than half a spacing from any wall.
       </figcaption>
     </figure>
   );
 }
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 // ---------------------------------------------------------------- summary
 
