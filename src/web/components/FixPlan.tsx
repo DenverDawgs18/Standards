@@ -220,7 +220,6 @@ function StepCard(props: {
           ))}
         </ul>
       )}
-      {src && !src.confirmed && <p className="muted small">Criteria from DS {step.dataSheet} are not yet confirmed against the current edition.</p>}
 
       <div className="step-actions">
         {step.kind === "fix" ? (

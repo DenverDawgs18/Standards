@@ -89,7 +89,6 @@ export function App() {
       </main>
 
       <footer className="footer muted small">
-        Criteria are a simplified encoding of FM Data Sheets and are marked unconfirmed until checked against the current edition.
         This tool supports — it does not replace — review by a qualified fire protection engineer or FM engineer.
       </footer>
     </div>

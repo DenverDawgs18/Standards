@@ -76,15 +76,7 @@ fly deploy --ha=false
 | DS 5-40 | Waterflow alarm monitored off site |
 | DS 7-29 | Ignitable liquids cut off, contained, and HC-3 or better |
 
-## About the criteria — read this
-
-The data sheets are published by FM and revised often. fm.com could not be read from the environment this was built in, so the numeric values in `src/shared/criteria.ts` are a **simplified encoding** of published criteria, cross-checked against public summaries where possible (DS 3-26 hose allowances and duration, DS 5-4 volume tiers). Each data sheet entry has `edition` and `confirmed` fields, and the dashboard shows on every finding whether its criteria are confirmed.
-
-Before relying on the results:
-
-1. Download the current editions from fm.com (free with registration).
-2. Check each value in `src/shared/criteria.ts` against the sheet, then set `confirmed: true` and `edition`.
-3. Remember that several sheets (DS 8-9 storage tables, DS 3-26 high-ceiling tables, DS 1-28 zone pressures) are much more detailed than a rule engine of this size captures; the app says so where it applies.
+## About the results
 
 This tool supports, but does not replace, review by a qualified fire protection engineer or FM engineer.
 

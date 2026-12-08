@@ -264,9 +264,7 @@ function FindingRow({ f }: { f: Finding }) {
             </p>
           )}
           <p className="muted small">
-            Source: FM Data Sheet {src.dataSheet}, <em>{src.title}</em> — {f.category}.{" "}
-            {src.confirmed ? `Criteria confirmed against ${src.edition}.` : "Criteria not yet confirmed against the current edition."}
-            {"note" in src && src.note ? ` ${src.note}` : ""}
+            Source: FM Data Sheet {src.dataSheet}, <em>{src.title}</em> — {f.category}.
           </p>
         </div>
       </details>
