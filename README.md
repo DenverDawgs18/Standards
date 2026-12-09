@@ -7,6 +7,7 @@ You can give it:
 | Input | How it's read |
 |---|---|
 | **BIM model** (IFC 2x3 / IFC4 `.ifc`) | Parsed in the browser: spaces, floor areas, heights, `Pset_SpaceFireSafetyRequirements`, wall and door `FireRating`, sprinkler terminals, roof ratings, transformers. |
+| **PDF floor plan** (vector `.pdf`) | Rooms from closed outlines (room boundaries, area plans, colour fills), named from the text inside, sized at the drawing scale read from the title block (or worked out from room area labels, or chosen on import). Scanned PDFs have no vectors and can't be read. |
 | **Building model JSON** | The app's own format (`src/shared/model.ts`). Missing keys are treated as unknown. |
 
 Every check returns **Passes**, **Fails**, **Warning**, or **Needs info**. A missing value never gets guessed: the check asks for it.
@@ -20,15 +21,25 @@ From the dashboard, **Get fixes** opens a step-by-step plan, one item at a time,
   - **Room shape**: the space outline from the IFC geometry (extruded rectangle or polyline profiles, footprint curves, rotated placements); else width × length; else a rectangle of the floor area with proportions typical for the occupancy (2:1 warehouse, 1.6:1 plant, 1.5:1 office…). You can type the real width and length in the step.
   - **Existing sprinklers**: terminals in the IFC are located in their spaces and kept; only the gaps are filled.
   - **Grid**: turned to run parallel to the longest wall. Uniform grids of several sizes are compared with grids whose lines fall on the room's corners (even spacing within each part of an L- or T-shaped room). The fewest sprinklers that keep spacing, coverage per sprinkler, minimum distance and half-spacing-to-walls within the DS 2-0 limits wins. A sprinkler pushed off the grid by an odd wall counts as two, because it breaks the branch-line pattern.
+  - **Obstructions**: beams, columns, ducts, cable trays and lights in the IFC are projected into each space. Heads keep min(3 × width, 2 ft) clear of narrow ones (1 ft from columns for ESFR), nudged within the spacing slack; grids with fewer conflicts win. Obstructions wider than 4 ft get heads underneath.
+  - **Sloped ceilings**: spacing along the slope is measured on the ceiling, so the grid is closer together in plan. Roof pitch is read from `Pset_RoofCommon`.
+  - **Piping**: each row becomes a branch line to a cross main, with a riser, sized by velocity.
   - Or enter the existing design instead.
 - **Needs info** — questions for anything a check can't run without, as typed inputs.
 
 The plan is rebuilt after every answer, so later steps follow from earlier ones. At the end, export:
 
 - **JSON** — the updated building model.
-- **IFC** — for an IFC import, the original file with proposed `IfcFireSuppressionTerminal`s (or `IfcFlowTerminal` in IFC2x3) placed in their spaces and `FM_Compliance` property sets added; nothing existing is changed. For a JSON import, a new IFC4 file with a space per area. Both carry the full model in `FM_Compliance.ModelJSON` on the building, so re-importing restores every value; re-exporting replaces the earlier additions instead of duplicating them.
+- **IFC** — for an IFC import, the original file with proposed `IfcFireSuppressionTerminal`s (or `IfcFlowTerminal` in IFC2x3) and `IfcPipeSegment`s (`IfcFlowSegment`) with 3D bodies placed in their spaces and `FM_Compliance` property sets added; nothing existing is changed. For a JSON import, a new IFC4 file with a space per area. Both carry the full model in `FM_Compliance.ModelJSON` on the building, so re-importing restores every value; re-exporting replaces the earlier additions instead of duplicating them.
 
-Layouts don't account for beams, ducts, lights or other obstructions, and positions are in each space's own coordinates. A sprinkler designer must lay out and hydraulically calculate the real system.
+Exports pass IfcOpenShell schema and rule validation. A sprinkler designer must still lay out and hydraulically calculate the real system.
+
+## Dashboard
+
+- **Floor plan**: rooms on the building plan, coloured by their worst finding; click one to filter the findings.
+- **Hydraulic estimate**: Hazen-Williams from the remote design area back to the riser, compared with the water supply curve (plus any fire pump). It's an estimate for screening, not a substitute for a full calculation.
+- **Print / PDF**: a printable report (save as PDF from the print dialog).
+- **Saved versions**: save the model in the browser and compare any two versions — score, which checks changed, and which values changed.
 
 ## Running it
 
@@ -64,8 +75,12 @@ fly deploy --ha=false
 | DS 2-8 / 1-2 | Sway bracing and flexible couplings in FM earthquake zones |
 | DS 2-81 | Control valve supervision |
 | DS 3-26 | Sprinklers throughout; design density and area by hazard category (with +30% for dry/preaction); water supply flow, pressure and duration; hazard category vs. occupancy |
-| DS 3-7 | Fire pump FM Approved |
-| DS 8-9 | Storage over 5 ft protected with storage sprinklers; in-rack sprinklers for tall ceiling-only racks; ESFR ceiling height and deflector clearance |
+| DS 3-7 | Fire pump FM Approved and covering the demand within 150% of rated flow |
+| DS 3-2 | Tank holds the demand for the required duration |
+| DS 1-15 | Roof-mounted solar FM Approved on a Class 1 roof |
+| DS 5-33 / 8-1 | Lithium-ion energy storage cut off (2 hr) and sprinklered; battery storage and charging flagged |
+| DS 8-9 | Storage over 5 ft protected with storage sprinklers; in-rack sprinklers for tall ceiling-only racks; in-rack levels ≤ 10 ft apart; ESFR ceiling height, slope (≤ 2 in 12) and deflector clearance |
+| DS 2-0 | Draft curtains only where ESFR meets other sprinkler types |
 | DS 1-12 | Combustible concealed spaces sprinklered |
 | DS 1-23 | Fire wall door/penetration ratings vs. wall rating |
 | DS 1-28 / 1-29 | Roof FM Approval wind class vs. design uplift × 2 |
@@ -92,6 +107,8 @@ src/shared/criteria.ts       numeric criteria per data sheet + source/edition st
 src/shared/rules/*.ts        the checks
 src/shared/engine.ts         runs checks, scores, verdict
 src/shared/importers/ifc.ts  IFC STEP reader
+src/shared/importers/pdf-*.ts  PDF floor plan reader
+src/shared/hydraulics.ts     hydraulic estimate
 src/shared/remediation.ts    fix plan: fixes, design suggestions, questions
 src/shared/layout.ts         sprinkler placement
 src/shared/geometry.ts       polygon helpers
