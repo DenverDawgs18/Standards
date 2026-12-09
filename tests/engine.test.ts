@@ -4,7 +4,8 @@ import { evaluate } from "../src/shared/engine";
 import { parseIfc, parseRating } from "../src/shared/importers/ifc";
 import { emptyModel, normalizeModel } from "../src/shared/model";
 import { requiredWindClass } from "../src/shared/rules/building";
-import { nonstorageDesign, storageHoseDuration, transformerSeparation } from "../src/shared/criteria";
+import { inRackMaxIncrement, nonstorageDesign, storageHoseDuration, transformerSeparation } from "../src/shared/criteria";
+import { storageOptions } from "../src/shared/storage-tables";
 
 const load = (f: string) => normalizeModel(JSON.parse(readFileSync(new URL(`../samples/${f}`, import.meta.url), "utf8")));
 const statusOf = (report: ReturnType<typeof evaluate>, ruleId: string, location?: string) =>
@@ -181,5 +182,39 @@ describe("hazard rules", () => {
     if (types.has("esfr") && types.size > 1) expect(s).toBe("fail");
     m.systems.draftCurtains = true;
     if (types.has("esfr") && types.size > 1) expect(statusOf(evaluate(m), "draft-curtains")[0]).toBe("pass");
+  });
+});
+
+describe("DS 8-9 storage tables", () => {
+  const dc = () => load("distribution-center.json").model;
+  it("reads Table 8 (Class 4 / cartoned unexpanded plastic, open-frame racks)", () => {
+    const o = storageOptions("class-4", "rack", 40, { systemType: "wet", kFactor: 25.2, orientation: "pendent", response: "quick" });
+    expect(o[0]).toMatchObject({ table: "8", rowCeiling_ft: 40, sprinklers: 9, psi: 40, hose_gpm: 250, duration_min: 60 });
+    // 25 ft row, K11.2 pendent QR: 15 @ 65 psi, not green → Table 14 (13–19 sprinklers: 500 gpm, 90 min).
+    const k11 = storageOptions("class-4", "rack", 25, { systemType: "wet", kFactor: 11.2, orientation: "pendent", response: "quick" });
+    expect(k11.find((x) => x.rowCeiling_ft === 25)).toMatchObject({ sprinklers: 15, psi: 65, hose_gpm: 500, duration_min: 90 });
+  });
+  it("lets a higher-ceiling row be used and keeps footnotes", () => {
+    const o = storageOptions("class-3", "solid-pile", 33, { systemType: "wet", kFactor: 25.2, orientation: "pendent" });
+    expect(o.some((x) => x.rowCeiling_ft === 35 && x.note?.includes("8 @ 40"))).toBe(true);
+  });
+  it("uses Tables 14a/14b for dry systems over 30 ft", () => {
+    const a = storageOptions("class-1-2", "rack", 45, { systemType: "dry" });
+    expect(a.every((x) => x.table === "14a")).toBe(true);
+    expect(a[0]).toMatchObject({ k: 25.2, sprinklers: 12, psi: 50, maxWaterDelivery_s: 20, hose_gpm: 500, duration_min: 90 });
+    expect(storageOptions("class-4", "rack", 35, { systemType: "dry" })).toEqual([]);
+  });
+  it("checks the design against the table", () => {
+    const m = dc();
+    const a = m.areas.find((x) => x.storage?.arrangement === "rack")!;
+    expect(statusOf(evaluate(m), "storage-design-basis", a.name)).toEqual(["fail"]); // dry at 40 ft: no ceiling-only design
+    a.sprinkler = { ...a.sprinkler!, systemType: "wet", orientation: "pendent", response: "quick", designSprinklerCount: 9, designPressure_psi: 40 };
+    expect(statusOf(evaluate(m), "storage-design-basis", a.name)).toEqual(["pass"]);
+    a.sprinkler.designPressure_psi = 35;
+    expect(statusOf(evaluate(m), "storage-design-basis", a.name)).toEqual(["fail"]);
+  });
+  it("uses the commodity's Fig. 15 in-rack increment, 25 ft for Class 1–2", () => {
+    expect(inRackMaxIncrement("class-1-2")).toBe(25);
+    expect(inRackMaxIncrement("class-1-3")).toBe(20);
   });
 });

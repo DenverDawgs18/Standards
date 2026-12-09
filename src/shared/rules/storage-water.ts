@@ -1,6 +1,7 @@
 import { FIRE_PUMP, NONSTORAGE_DEMAND, nonstorageDesign, SLOPE, STORAGE } from "../criteria";
 import { calculateBuilding, hoseAndDuration } from "../hydraulics";
-import type { BuildingModel } from "../model";
+import type { Area, BuildingModel } from "../model";
+import { describeOption, maxTableCeiling, storageOptions, tableCommodity } from "../storage-tables";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
 
@@ -10,7 +11,7 @@ const storageAreas = (m: BuildingModel) =>
 export const storageRules: Rule[] = [
   {
     id: "storage-design-basis",
-    title: "Storage areas protected to DS 8-9 storage criteria",
+    title: "Storage sprinkler design meets the DS 8-9 tables",
     dataSheet: "8-9",
     category: "Storage",
     severity: "high",
@@ -20,7 +21,7 @@ export const storageRules: Rule[] = [
         .map((a): Result => {
           const st = a.storage!;
           const s = a.sprinkler;
-          const n = needs({ "storage.height_ft": st.height_ft, "storage.commodity": st.commodity, "sprinkler.sprinklerType": s?.sprinklerType }, a.name);
+          const n = needs({ "storage.height_ft": st.height_ft, "storage.commodity": st.commodity, "sprinkler.sprinklerType": s?.sprinklerType, ceilingHeight_ft: a.ceilingHeight_ft }, a.name);
           if (n) return n;
           if (s!.sprinklerType === "standard-spray")
             return {
@@ -31,34 +32,13 @@ export const storageRules: Rule[] = [
               actual: "Standard spray",
               recommendation: "Redesign protection using the DS 8-9 tables for this commodity, arrangement and storage height.",
             };
-          if (
-            st.arrangement === "rack" &&
-            s!.sprinklerType === "control-mode-storage" &&
-            st.height_ft! > STORAGE.ceilingOnlyControlModeMaxRack_ft &&
-            !st.inRackSprinklers
-          )
-            return {
-              status: "fail",
-              location: a.name,
-              message: `Rack storage ${st.height_ft} ft high relies on ceiling-only control-mode sprinklers.`,
-              required: `In-rack sprinklers above ${STORAGE.ceilingOnlyControlModeMaxRack_ft} ft (or ESFR where allowed)`,
-              actual: "Ceiling only",
-              recommendation: "Add in-rack sprinklers per DS 8-9, or switch to an ESFR design if ceiling height permits.",
-            };
-          if (st.commodity === "uncartoned-plastic" && s!.sprinklerType !== "esfr" && !st.inRackSprinklers)
-            return {
-              status: "warning",
-              location: a.name,
-              message: "Uncartoned plastics are among the most demanding commodities; ceiling-only control-mode protection is often inadequate.",
-              recommendation: "Confirm the design against DS 8-9 for uncartoned (exposed) plastics.",
-            };
-          return { status: "pass", location: a.name, message: `${s!.sprinklerType} protection is a valid DS 8-9 design basis (confirm the table values).` };
+          return checkStorageDesign(a);
         });
     },
   },
   {
     id: "esfr-limits",
-    title: "ESFR ceiling height and deflector clearance",
+    title: "ESFR deflector clearance and ceiling slope",
     dataSheet: "8-9",
     category: "Storage",
     severity: "high",
@@ -66,15 +46,15 @@ export const storageRules: Rule[] = [
       return m.areas
         .filter((a) => a.sprinklered && a.sprinkler?.sprinklerType === "esfr")
         .map((a): Result => {
-          const n = needs({ ceilingHeight_ft: a.ceilingHeight_ft, "sprinkler.deflectorToTopOfStorage_ft": a.sprinkler!.deflectorToTopOfStorage_ft }, a.name);
+          // Ceiling height is checked against the DS 8-9 tables by storage-design-basis.
+          const n = needs({ "sprinkler.deflectorToTopOfStorage_ft": a.sprinkler!.deflectorToTopOfStorage_ft }, a.name);
           if (n) return n;
           const problems: string[] = [];
-          if (a.ceilingHeight_ft! > STORAGE.esfrMaxCeiling_ft) problems.push(`ceiling ${a.ceilingHeight_ft} ft exceeds the ${STORAGE.esfrMaxCeiling_ft} ft ESFR limit`);
           if (a.sprinkler!.deflectorToTopOfStorage_ft! < STORAGE.minDeflectorClearance_ft)
             problems.push(`only ${a.sprinkler!.deflectorToTopOfStorage_ft} ft between deflectors and storage`);
           if ((a.ceilingSlope_deg ?? 0) > SLOPE.esfrMax_deg + 0.05) problems.push(`ceiling slope ${a.ceilingSlope_deg}° is steeper than 2 in 12 (${Math.round(SLOPE.esfrMax_deg * 10) / 10}°)`);
-          const required = `Ceiling ≤ ${STORAGE.esfrMaxCeiling_ft} ft, slope ≤ 2 in 12; ≥ ${STORAGE.minDeflectorClearance_ft} ft clearance below deflectors`;
-          const actual = `Ceiling ${a.ceilingHeight_ft} ft; ${a.sprinkler!.deflectorToTopOfStorage_ft} ft clearance`;
+          const required = `≥ ${STORAGE.minDeflectorClearance_ft} ft clearance below deflectors (DS 8-9 2.2.6); slope ≤ 2 in 12`;
+          const actual = `${a.sprinkler!.deflectorToTopOfStorage_ft} ft clearance${a.ceilingSlope_deg ? `; ${a.ceilingSlope_deg}° slope` : ""}`;
           if (!problems.length) return { status: "pass", location: a.name, message: "Within ESFR limits.", required, actual };
           return {
             status: "fail",
@@ -88,6 +68,72 @@ export const storageRules: Rule[] = [
     },
   },
 ];
+
+/** Check a storage area's ceiling sprinkler design against DS 8-9 Tables 2–11 and 14a/14b. */
+export function checkStorageDesign(a: Area): Result {
+  const st = a.storage!;
+  const s = a.sprinkler!;
+  const commodity = st.commodity!;
+  const ceiling = a.ceilingHeight_ft!;
+  const system = s.systemType && s.systemType !== "wet" ? "dry" : "wet";
+  const response = s.response ?? (s.sprinklerType === "esfr" ? "quick" : null);
+  const label = `${tableCommodity(commodity).replace(/-/g, " ")} (${st.arrangement === "rack" ? "open-frame rack" : st.arrangement})`;
+  const all = storageOptions(commodity, st.arrangement, ceiling, { systemType: s.systemType });
+  if (!all.length) {
+    const max = maxTableCeiling(commodity, st.arrangement, system);
+    if (st.inRackSprinklers)
+      return {
+        status: "warning",
+        location: a.name,
+        message: `No ceiling-only ${system} design is listed for ${label} under a ${ceiling} ft ceiling${max ? ` (tables go to ${max} ft)` : ""}. With in-rack sprinklers, the ceiling design comes from Table 13, which is not checked here.`,
+        required: "Combined ceiling and in-rack design per DS 8-9 2.3.4.8 / Table 13",
+        actual: "In-rack sprinklers present",
+        recommendation: "Have the combined ceiling and in-rack design checked against DS 8-9 Table 13.",
+      };
+    return {
+      status: "fail",
+      location: a.name,
+      message: `DS 8-9 lists no ceiling-only ${system}-system design for ${label} under a ${ceiling} ft ceiling${max ? `; the tables go to ${max} ft` : ""}.`,
+      required: "A ceiling-only design from DS 8-9 Tables 2–11 / 14a–14b, or in-rack sprinklers or a false ceiling (2.3.3.7.3)",
+      actual: `${system === "wet" ? "Wet" : "Dry"} ceiling-only, ${ceiling} ft ceiling`,
+      recommendation:
+        system === "dry" && all.length === 0 && storageOptions(commodity, st.arrangement, ceiling, { systemType: "wet" }).length
+          ? "Convert to a wet system (a wet design exists at this height), or add in-rack sprinklers."
+          : "Add in-rack sprinklers per DS 8-9 2.3.4, or install a noncombustible false ceiling over the storage.",
+    };
+  }
+  const matching = storageOptions(commodity, st.arrangement, ceiling, { ...s, response });
+  const best = (matching.length ? matching : all).slice(0, 3).map(describeOption);
+  if (!matching.length)
+    return {
+      status: "fail",
+      location: a.name,
+      message: `DS 8-9 has no ceiling-only design for ${label} at ${ceiling} ft with K${s.kFactor ?? "?"}${s.orientation ? ` ${s.orientation}` : ""}${response ? ` ${response}-response` : ""} sprinklers on a ${system} system.`,
+      required: best.join("; "),
+      actual: `K${s.kFactor ?? "?"} ${s.orientation ?? ""} ${response ?? ""}`.replace(/\s+/g, " ").trim(),
+      recommendation: `Use a sprinkler with a listed design, for example ${best[0]}.`,
+    };
+  const n = needs({ kFactor: s.kFactor, "sprinkler.designSprinklerCount": s.designSprinklerCount, "sprinkler.designPressure_psi": s.designPressure_psi }, a.name);
+  if (n) return { ...n, message: `${n.message} Options for this sprinkler: ${best.join("; ")}.` };
+  const met = matching.find((o) => s.designSprinklerCount! >= o.sprinklers && s.designPressure_psi! >= o.psi - 1e-9);
+  const actual = `${s.designSprinklerCount} sprinklers @ ${s.designPressure_psi} psi`;
+  if (met)
+    return {
+      status: "pass",
+      location: a.name,
+      message: `Design meets ${describeOption(met)}.${met.note ? ` ${met.note}` : ""}`,
+      required: `≥ ${met.sprinklers} @ ${met.psi} psi`,
+      actual,
+    };
+  return {
+    status: "fail",
+    location: a.name,
+    message: `The design (${actual}) is below every DS 8-9 option for this sprinkler at a ${ceiling} ft ceiling.`,
+    required: best.join("; "),
+    actual,
+    recommendation: `Design for ${best[0]}.`,
+  };
+}
 
 /** Worst-case sprinkler + hose demand over areas with a density/area design basis. */
 export function governingDemand(designAreas: BuildingModel["areas"]) {

@@ -31,6 +31,8 @@ export const Sprinkler = z.object({
   systemType: z.enum(["wet", "dry", "preaction"]).nullable(),
   sprinklerType: z.enum(["standard-spray", "esfr", "control-mode-storage"]).nullable(),
   kFactor: num,
+  orientation: z.enum(["pendent", "upright"]).nullable().default(null),
+  response: z.enum(["quick", "standard"]).nullable().default(null).describe("Thermal response: quick (QR, incl. ESFR) or standard (SR)"),
   temperatureRating_F: num,
   maxSpacing_ft: num.describe("Largest distance between adjacent sprinklers on a branch line or between lines"),
   minSpacing_ft: num.describe("Smallest distance between adjacent sprinklers"),
@@ -48,13 +50,19 @@ export const Storage = z.object({
   height_ft: num,
   commodity: z
     .enum([
-      "class-1-3",
+      "class-1-2",
+      "class-3",
       "class-4",
       "cartoned-unexpanded-plastic",
       "cartoned-expanded-plastic",
+      "uncartoned-unexpanded-plastic",
+      "uncartoned-expanded-plastic",
+      // Older values, still read: treated as Class 3 and uncartoned expanded plastic (the worse case).
+      "class-1-3",
       "uncartoned-plastic",
     ])
-    .nullable(),
+    .nullable()
+    .describe("Highest commodity hazard stored (DS 8-9 2.2.2.2)"),
   inRackSprinklers: bool,
   rackType: z.enum(["single-row", "double-row", "multiple-row"]).nullable(),
   inRackLevels: num,
@@ -371,6 +379,8 @@ export function emptySprinkler(): Sprinkler {
     systemType: null,
     sprinklerType: null,
     kFactor: null,
+    orientation: null,
+    response: null,
     temperatureRating_F: null,
     maxSpacing_ft: null,
     minSpacing_ft: null,

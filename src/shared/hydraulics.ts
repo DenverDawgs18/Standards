@@ -1,3 +1,4 @@
+import { matchingOption } from "./storage-tables";
 import { HYDRAULICS, NONSTORAGE_DEMAND, nonstorageDesign, storageHoseDuration } from "./criteria";
 import type { Area, BuildingModel } from "./model";
 
@@ -46,6 +47,8 @@ const nextSize = (n: number) => SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(n
 export function hoseAndDuration(a: Area): { hose_gpm: number; duration_min: number } | null {
   const s = a.sprinkler;
   if (s && (s.sprinklerType === "esfr" || s.sprinklerType === "control-mode-storage")) {
+    const opt = matchingOption(a);
+    if (opt) return { hose_gpm: opt.hose_gpm, duration_min: opt.duration_min };
     const cov = s.maxCoveragePerSprinkler_ft2 ?? (s.maxSpacing_ft ? s.maxSpacing_ft ** 2 : 100);
     const n = s.designSprinklerCount ?? (s.designArea_ft2 ? Math.ceil(s.designArea_ft2 / cov - 1e-9) : 12);
     return storageHoseDuration(n, cov > 100);

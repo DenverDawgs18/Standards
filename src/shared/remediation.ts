@@ -13,6 +13,7 @@ import {
   type DataSheetId,
 } from "./criteria";
 import { evaluate, SEVERITY_ORDER } from "./engine";
+import { describeOption, maxTableCeiling, optionFlow, storageOptions } from "./storage-tables";
 import { layoutSprinklers, spacingLimits, type SprinklerLayout } from "./layout";
 import type { Area, BuildingModel, HazardCategory, Sprinkler } from "./model";
 import { fieldKind, fieldLabel, getPath, setPath, type FieldKind, type Path } from "./paths";
@@ -133,23 +134,53 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
   let type: NonNullable<Sprinkler["sprinklerType"]>;
   let system: NonNullable<Sprinkler["systemType"]> = opts.systemType ?? a.sprinkler?.systemType ?? "wet";
   const s: Partial["changes"] = [];
-  if (storageHigh && a.ceilingHeight_ft !== null && a.ceilingHeight_ft <= STORAGE.esfrMaxCeiling_ft) {
-    type = "esfr";
+  const commodity = a.storage?.commodity ?? "cartoned-unexpanded-plastic";
+  const optionsFor = (sys: typeof system) =>
+    storageHigh && a.ceilingHeight_ft !== null
+      ? storageOptions(commodity, a.storage!.arrangement, a.ceilingHeight_ft, { systemType: sys })
+          // Least water first: sprinkler flow plus hose allowance; ties to fewer sprinklers.
+          .sort((x, y) => optionFlow(x) + x.hose_gpm - (optionFlow(y) + y.hose_gpm) || x.sprinklers - y.sprinklers)
+      : [];
+  let options = optionsFor(system);
+  if (!options.length && system !== "wet" && !opts.systemType && optionsFor("wet").length) {
+    options = optionsFor("wet");
     system = "wet";
-    s.push(set("kFactor", 25.2), set("temperatureRating_F", 165), set("designDensity_gpm_ft2", null), set("designArea_ft2", null));
-    const clearance = a.ceilingHeight_ft - 1 - (a.storage!.height_ft ?? 0);
+    notes.push("DS 8-9 has no ceiling-only dry-system design here, but a wet one exists: a wet system is proposed. The area must be kept above 40 °F (4 °C).");
+  }
+  if (storageHigh && !a.storage?.commodity) notes.push("Commodity assumed to be cartoned unexpanded plastic; confirm it, as the DS 8-9 design depends on it.");
+  if (storageHigh && options.length) {
+    const o = options[0];
+    type = o.response === "quick" && o.orientation === "pendent" && o.k >= 14 ? "esfr" : "control-mode-storage";
+    s.push(
+      set("kFactor", o.k),
+      set("orientation", o.orientation),
+      set("response", o.response),
+      set("temperatureRating_F", o.system === "wet" ? 160 : 280),
+      set("designSprinklerCount", o.sprinklers),
+      set("designPressure_psi", o.psi),
+      set("designDensity_gpm_ft2", null),
+      set("designArea_ft2", null),
+    );
+    const clearance = a.ceilingHeight_ft! - 1 - (a.storage!.height_ft ?? 0);
     if (clearance < STORAGE.minDeflectorClearance_ft) {
-      const newHeight = Math.floor(a.ceilingHeight_ft - 1 - STORAGE.minDeflectorClearance_ft);
+      const newHeight = Math.floor(a.ceilingHeight_ft! - 1 - STORAGE.minDeflectorClearance_ft);
       changes.push(set(ap(i, "storage.height_ft"), newHeight));
-      s.push(set("deflectorToTopOfStorage_ft", round(a.ceilingHeight_ft - 1 - newHeight)));
-      notes.push(`Storage limited to ${newHeight} ft to keep ${STORAGE.minDeflectorClearance_ft} ft below the ESFR deflectors (assumed 1 ft below the ceiling).`);
+      s.push(set("deflectorToTopOfStorage_ft", round(a.ceilingHeight_ft! - 1 - newHeight)));
+      notes.push(`Storage limited to ${newHeight} ft to keep ${STORAGE.minDeflectorClearance_ft} ft below the deflectors (assumed 1 ft below the ceiling; DS 8-9 2.2.6).`);
     } else s.push(set("deflectorToTopOfStorage_ft", round(clearance)));
-    notes.push("ESFR demand is set by the DS 8-9 tables (number of sprinklers × pressure); have the hydraulic calculation done for this commodity and height.");
+    notes.push(
+      `Design from DS 8-9: ${describeOption(o)}, with ${o.hose_gpm} gpm hose for ${o.duration_min} min.${o.maxWaterDelivery_s ? ` Water delivery within ${o.maxWaterDelivery_s} s; aisles at least ${o.minAisle_ft} ft.` : ""}`,
+    );
+    const alt = options.slice(1, 3).map(describeOption);
+    if (alt.length) notes.push(`Other listed options: ${alt.join("; ")}.`);
   } else if (storageHigh) {
     type = "control-mode-storage";
-    s.push(set("kFactor", 16.8), set("temperatureRating_F", 286));
+    const max = maxTableCeiling(commodity, a.storage!.arrangement, system === "wet" ? "wet" : "dry");
+    s.push(set("kFactor", 16.8), set("temperatureRating_F", system === "wet" ? 160 : 280));
     changes.push(set(ap(i, "storage.inRackSprinklers"), true));
-    notes.push("Ceiling is too high or unknown for ESFR; control-mode storage sprinklers with in-rack sprinklers per DS 8-9 are proposed. Take density and area from the DS 8-9 tables.");
+    notes.push(
+      `DS 8-9 lists no ceiling-only design for this commodity at ${a.ceilingHeight_ft ?? "an unknown"} ft${max ? ` (the tables go to ${max} ft)` : ""}, so in-rack sprinklers are proposed (2.3.3.7.3). Design the ceiling sprinklers per Table 13 and the in-rack levels per 2.3.4.`,
+    );
   } else {
     type = "standard-spray";
     const crit = nonstorageDesign(hazard, a.ceilingHeight_ft, system);
@@ -252,12 +283,6 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   }),
   "esfr-limits": ({ i, area }) => {
     if (!area?.sprinkler || area.ceilingHeight_ft === null) return null;
-    if (area.ceilingHeight_ft > STORAGE.esfrMaxCeiling_ft)
-      return {
-        action: "Replace ESFR with control-mode storage sprinklers plus in-rack sprinklers.",
-        changes: [set(ap(i, "sprinkler.sprinklerType"), "control-mode-storage"), set(ap(i, "storage.inRackSprinklers"), true)],
-        notes: ["Take design density and area from the DS 8-9 tables."],
-      };
     const clearance = area.sprinkler.deflectorToTopOfStorage_ft ?? 0;
     const deficit = STORAGE.minDeflectorClearance_ft - clearance;
     if (deficit <= 0 || area.storage?.height_ft == null) return null;
@@ -270,8 +295,6 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   },
   "storage-design-basis": ({ m, i, area }) => {
     if (!area?.storage) return null;
-    if (area.sprinkler?.sprinklerType === "control-mode-storage" && !area.storage.inRackSprinklers)
-      return { action: "Add in-rack sprinklers.", changes: [set(ap(i, "storage.inRackSprinklers"), true)], notes: ["Design the in-rack levels per DS 8-9."] };
     return designSprinklers(m, i);
   },
   "hazard-category-plausible": ({ i, area }) => {

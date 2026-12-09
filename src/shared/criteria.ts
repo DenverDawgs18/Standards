@@ -155,22 +155,12 @@ export function sprinklerSpacing(type: "standard-spray" | "esfr" | "control-mode
   return { minSpacing_ft: row.min_ft, maxSpacing_ft: row.max_ft, maxCoverage_ft2: row.maxArea_ft2 };
 }
 
-/**
- * DS 8-9 (July 2021) storage limits.
- * - minDeflectorClearance_ft: 2.2.6 (3 ft between top of storage and ceiling deflectors).
- * - esfrMaxCeiling_ft: simplification. Tables 2–11 list ceiling-only designs up to
- *   45 ft for most commodities; above the table height a ceiling-only design is not
- *   an option (2.3.3.7.3: false ceiling or in-rack sprinklers).
- * - ceilingOnlyControlModeMaxRack_ft: screening value, not a table entry; whether
- *   in-racks are needed depends on commodity, height and sprinkler (Tables 7–11).
- */
+/** DS 8-9 (July 2021) storage limits. Ceiling-height limits come from the design tables (storage-tables.ts). */
 export const STORAGE = {
-  esfrMaxCeiling_ft: 45,
+  /** 2.2.6: between the top of storage and the ceiling-level sprinkler deflectors. */
   minDeflectorClearance_ft: 3,
   /** Storage above this height needs a DS 8-9 storage design rather than DS 3-26 nonstorage criteria. */
   nonstorageMaxHeight_ft: 5,
-  /** Rack storage above this height with control-mode sprinklers typically needs in-rack sprinklers. */
-  ceilingOnlyControlModeMaxRack_ft: 25,
 };
 
 /** DS 1-28: wind. */
@@ -283,15 +273,18 @@ export const SLOPE = { esfrMax_deg: (Math.atan(2 / 12) * 180) / Math.PI };
 /**
  * DS 8-9 (July 2021) Fig. 15: recommended vertical increments between in-rack
  * sprinkler levels, by the highest commodity hazard (racks without solid shelves
- * or open-top containers). Class 1–3 is taken as Class 3 (20 ft) because the
- * model does not separate Class 1–2 (25 ft). Unknown commodity → 10 ft.
+ * or open-top containers). Unknown commodity → 10 ft.
  */
 export const IN_RACK = { maxVerticalSpacing_ft: 10 };
 const IN_RACK_INCREMENT_FT: Record<string, number> = {
+  "class-1-2": 25,
+  "class-3": 20,
   "class-1-3": 20,
   "class-4": 20,
   "cartoned-unexpanded-plastic": 15,
   "cartoned-expanded-plastic": 10,
+  "uncartoned-unexpanded-plastic": 10,
+  "uncartoned-expanded-plastic": 10,
   "uncartoned-plastic": 10,
 };
 export function inRackMaxIncrement(commodity: string | null | undefined): number {
