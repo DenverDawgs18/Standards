@@ -271,3 +271,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
 .legend .dot.new { background: var(--accent); }
 .legend .dot.existing { background: var(--surface); border: 1.5px solid var(--ink-3); box-sizing: border-box; }
+.layout .obstruction { fill: var(--ink-3); fill-opacity: 0.28; stroke: var(--ink-3); stroke-width: 1; }
+.layout .pipe { stroke: var(--ink-2); stroke-linecap: round; opacity: 0.55; }
+.layout .pipe.cross-main { opacity: 0.8; }
+.layout .riser { fill: var(--ink); }
+.layout .spr.below { stroke: var(--warning); stroke-width: 2; }
+.legend .swatch { display: inline-block; width: 14px; height: 10px; vertical-align: -1px; margin-right: 4px; border-radius: 2px; }
+.legend .swatch.pipe { height: 3px; vertical-align: 2px; background: var(--ink-2); opacity: 0.7; }
+.legend .swatch.obstruction { background: var(--ink-3); opacity: 0.45; }

@@ -148,6 +148,52 @@ describe("sprinkler placement", () => {
     expect(l.width_ft / l.length_ft).toBeCloseTo(2, 1);
   });
 
+  it("keeps heads clear of narrow obstructions and puts heads under wide ones", () => {
+    const room = emptyArea("r", "Room");
+    room.hazardCategory = "HC-2";
+    room.ceilingHeight_ft = 20;
+    room.footprint = [
+      { x_ft: 0, y_ft: 0 },
+      { x_ft: 100, y_ft: 0 },
+      { x_ft: 100, y_ft: 60 },
+      { x_ft: 0, y_ft: 60 },
+    ];
+    const square = (cx: number, cy: number, h: number, w = h) => [
+      { x_ft: cx - w / 2, y_ft: cy - h / 2 },
+      { x_ft: cx + w / 2, y_ft: cy - h / 2 },
+      { x_ft: cx + w / 2, y_ft: cy + h / 2 },
+      { x_ft: cx - w / 2, y_ft: cy + h / 2 },
+    ];
+    room.obstructions = [
+      ...[25, 50, 75].map((x, i) => ({ kind: "column" as const, name: `C${i}`, outline: square(x, 30, 1.5), bottom_ft: 0 })),
+      { kind: "duct" as const, name: "Duct", outline: square(50, 10, 6, 100), bottom_ft: 16 },
+    ];
+    const lay = layoutSprinklers(room, lim)!;
+    expect(lay.conflicts).toEqual([]);
+    for (const o of room.obstructions.filter((o) => o.kind === "column"))
+      for (const p of lay.positions) {
+        const c = { x: (o.outline[0].x_ft + o.outline[1].x_ft) / 2, y: (o.outline[0].y_ft + o.outline[2].y_ft) / 2 };
+        // 1.5 ft column: clear by min(3 x 1.5, 2) = 2 ft from its face.
+        expect(Math.max(Math.abs(p.x_ft - c.x), Math.abs(p.y_ft - c.y))).toBeGreaterThanOrEqual(0.75 + 2 - 1e-6);
+      }
+    expect(lay.positions.some((p) => p.below === "Duct")).toBe(true);
+    expect(lay.pipes.some((p) => p.kind === "cross-main")).toBe(true);
+    expect(lay.pipes.filter((p) => p.kind === "riser")).toHaveLength(1);
+  });
+
+  it("stretches spacing along a sloped ceiling", () => {
+    const flat = emptyArea("f", "Flat");
+    flat.hazardCategory = "HC-2";
+    flat.ceilingHeight_ft = 20;
+    flat.width_ft = 60;
+    flat.length_ft = 100;
+    const sloped = { ...flat, ceilingSlope_deg: 30 };
+    const a = layoutSprinklers(flat, lim)!;
+    const b = layoutSprinklers(sloped, lim)!;
+    expect(b.positions.length).toBeGreaterThan(a.positions.length);
+    expect(b.slope_deg).toBe(30);
+  });
+
   it("reads space outlines and sprinkler positions from IFC geometry", () => {
     const { model } = parseIfc(ifcText);
     const hall = model.areas.find((a) => a.name.includes("Production Hall"))!;
@@ -189,6 +235,19 @@ describe("IFC export", () => {
     expect(back.stats.sprinklers).toBeGreaterThan(parseIfc(ifcText).stats.sprinklers);
     const again = exportIfc(back.model, out);
     expect(parseIfc(again).stats.sprinklers).toBe(back.stats.sprinklers);
+  });
+
+  it("exports sprinkler bodies and proposed pipes with 3D geometry", () => {
+    const fixed = acceptAll(parseIfc(ifcText).model);
+    const out = exportIfc(fixed, ifcText);
+    const pipes = fixed.areas.flatMap((a) => a.proposedPipes ?? []);
+    expect(pipes.length).toBeGreaterThan(0);
+    expect(out.match(/IFCPIPESEGMENT\(/g)?.length).toBe(pipes.length);
+    const added = out.slice(out.indexOf("Added by FM Standards Checker"));
+    expect(added.match(/IFCFIRESUPPRESSIONTERMINAL\([^;]*#\d+,#\d+,\$,\.SPRINKLER\.\)/g)?.length).toBe(
+      fixed.areas.reduce((n, a) => n + (a.proposedSprinklers?.length ?? 0), 0),
+    );
+    expect(added).toContain("IFCREPRESENTATIONMAP(");
   });
 
   it("escapes quotes, backslashes and non-ASCII names", () => {

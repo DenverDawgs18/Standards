@@ -334,11 +334,32 @@ function LayoutView({ layout }: { layout: NonNullable<Step["layout"]> }) {
     <figure className="layout">
       <svg viewBox={`0 0 ${w + pad * 2} ${h + pad * 2}`} role="img" aria-label={`Sprinkler layout for ${layout.areaName}: ${layout.positions.length} new and ${layout.existing.length} existing sprinklers`}>
         <polygon points={outline} className={`room ${layout.basis === "assumed" ? "assumed" : ""}`} />
+        {layout.obstructions.map((o, i) => (
+          <polygon key={`o${i}`} points={o.outline.map((p) => `${X(p.x_ft)},${Y(p.y_ft)}`).join(" ")} className="obstruction">
+            <title>{o.name}</title>
+          </polygon>
+        ))}
+        {layout.pipes
+          .filter((p) => p.kind !== "riser")
+          .map((p, i) => (
+            <line key={`p${i}`} x1={X(p.x1_ft)} y1={Y(p.y1_ft)} x2={X(p.x2_ft)} y2={Y(p.y2_ft)} className={`pipe ${p.kind}`} strokeWidth={Math.max(1, Math.min(4, p.size_in))}>
+              <title>{`${p.size_in} in ${p.kind.replace("-", " ")}`}</title>
+            </line>
+          ))}
+        {layout.pipes
+          .filter((p) => p.kind === "riser")
+          .map((p, i) => (
+            <rect key={`r${i}`} x={X(p.x1_ft) - r * 1.4} y={Y(p.y1_ft) - r * 1.4} width={r * 2.8} height={r * 2.8} className="riser">
+              <title>{`${p.size_in} in riser`}</title>
+            </rect>
+          ))}
         {layout.existing.map((p, i) => (
           <circle key={`e${i}`} cx={X(p.x_ft)} cy={Y(p.y_ft)} r={r} className="spr-existing" />
         ))}
         {layout.positions.map((p, i) => (
-          <circle key={i} cx={X(p.x_ft)} cy={Y(p.y_ft)} r={r} className="spr" />
+          <circle key={i} cx={X(p.x_ft)} cy={Y(p.y_ft)} r={r} className={p.below ? "spr below" : "spr"}>
+            {p.below && <title>{`Below ${p.below}`}</title>}
+          </circle>
         ))}
         <text x={pad + w / 2} y={h + pad * 2 - 8} textAnchor="middle" className="axis-label">
           {round1(bw)} ft
@@ -354,6 +375,16 @@ function LayoutView({ layout }: { layout: NonNullable<Step["layout"]> }) {
         {layout.existing.length > 0 && (
           <span>
             <i className="dot existing" aria-hidden /> Existing ({layout.existing.length})
+          </span>
+        )}
+        {layout.pipes.length > 0 && (
+          <span>
+            <i className="swatch pipe" aria-hidden /> Piping ({layout.pipes.length} runs)
+          </span>
+        )}
+        {layout.obstructions.length > 0 && (
+          <span>
+            <i className="swatch obstruction" aria-hidden /> Obstructions ({layout.obstructions.length})
           </span>
         )}
         <span className="muted">

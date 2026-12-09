@@ -22,7 +22,18 @@ const FT_PER_M = 3.28084;
 
 class Writer {
   lines: string[] = [];
+  /** OwnerHistory reference written into rooted entities ("$" where the schema allows it). */
+  oh = "$";
+  /** Context for body geometry; no geometry is written without one. */
+  ctx: number | null = null;
+  private shapes = new Map<string, number>();
   constructor(public next: number) {}
+  /** Reusable representation map for a shape, keyed by its description. */
+  map(key: string, make: () => number): number {
+    let id = this.shapes.get(key);
+    if (id === undefined) this.shapes.set(key, (id = make()));
+    return id;
+  }
   add(entity: string): number {
     const id = this.next++;
     this.lines.push(`#${id}=${entity};`);
@@ -40,6 +51,8 @@ function augment(model: BuildingModel, original: string): string {
   const text = prev >= 0 ? original.slice(0, prev) + original.slice(original.indexOf("ENDSEC;", prev)) : original;
   const idx = indexIfc(text);
   const w = new Writer(idx.maxId + 1);
+  if (idx.ownerHistory !== null) w.oh = `#${idx.ownerHistory}`;
+  w.ctx = idx.bodyContext;
   const unit = 1 / idx.lengthToFt; // feet -> file length unit
 
   const spaceFor = (a: Area): number | null => {
@@ -52,15 +65,18 @@ function augment(model: BuildingModel, original: string): string {
     const space = spaceFor(a);
     if (a.proposedSprinklers?.length) {
       const rel = space !== null ? idx.spacePlacement.get(space) ?? null : null;
-      const ids = sprinklers(w, idx.schema, a, unit, rel);
+      const ids = [...sprinklers(w, idx.schema, a, unit, rel), ...pipes(w, idx.schema, a, unit, rel)];
       const parent = space ?? idx.buildingId;
       if (parent !== null) containers.set(parent, [...(containers.get(parent) ?? []), ...ids]);
     }
-    if (space !== null) pset(w, [space], "FM_Compliance", areaProps(a));
-    if (space !== null) pset(w, [space], "Pset_SpaceFireSafetyRequirements", spaceFireProps(a));
+    // Property set names must be unique per object: never duplicate a set the file already has.
+    const taken = (id: number, name: string) => idx.psetNames.get(id)?.has(name) ?? false;
+    if (space !== null) pset(w, [space], taken(space, "FM_Compliance") ? "FM_Compliance_Proposed" : "FM_Compliance", areaProps(a));
+    if (space !== null && !taken(space, "Pset_SpaceFireSafetyRequirements")) pset(w, [space], "Pset_SpaceFireSafetyRequirements", spaceFireProps(a));
   }
-  for (const [parent, ids] of containers) w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},$,'Proposed sprinklers',$,(${refs(ids)}),#${parent})`);
-  if (idx.buildingId !== null) pset(w, [idx.buildingId], "FM_Compliance", buildingProps(model));
+  for (const [parent, ids] of containers) w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},${w.oh},'Proposed sprinklers',$,(${refs(ids)}),#${parent})`);
+  if (idx.buildingId !== null)
+    pset(w, [idx.buildingId], idx.psetNames.get(idx.buildingId)?.has("FM_Compliance") ? "FM_Compliance_Proposed" : "FM_Compliance", buildingProps(model));
 
   const at = text.lastIndexOf("ENDSEC;");
   if (at < 0) throw new Error("Original IFC has no DATA section end.");
@@ -83,22 +99,23 @@ function generate(model: BuildingModel): string {
   const origin = w.add("IFCCARTESIANPOINT((0.,0.,0.))");
   const axis = w.add(`IFCAXIS2PLACEMENT3D(#${origin},$,$)`);
   const ctx = w.add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#${axis},$)`);
-  const project = w.add(`IFCPROJECT(${gid()},$,${s(model.name)},$,$,$,$,(#${ctx}),#${units})`);
+  w.ctx = w.add(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#${ctx},$,.MODEL_VIEW.,$)`);
+  const project = w.add(`IFCPROJECT(${gid()},${w.oh},${s(model.name)},$,$,$,$,(#${ctx}),#${units})`);
   const sitePl = w.add(`IFCLOCALPLACEMENT($,#${axis})`);
-  const site = w.add(`IFCSITE(${gid()},$,'Site',$,$,#${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
+  const site = w.add(`IFCSITE(${gid()},${w.oh},'Site',$,$,#${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
   const bldPl = w.add(`IFCLOCALPLACEMENT(#${sitePl},#${axis})`);
-  const building = w.add(`IFCBUILDING(${gid()},$,${s(model.name)},$,$,#${bldPl},$,$,.ELEMENT.,$,$,$)`);
+  const building = w.add(`IFCBUILDING(${gid()},${w.oh},${s(model.name)},$,$,#${bldPl},$,$,.ELEMENT.,$,$,$)`);
   const stPl = w.add(`IFCLOCALPLACEMENT(#${bldPl},#${axis})`);
-  const storey = w.add(`IFCBUILDINGSTOREY(${gid()},$,'Ground floor',$,$,#${stPl},$,$,.ELEMENT.,0.)`);
+  const storey = w.add(`IFCBUILDINGSTOREY(${gid()},${w.oh},'Ground floor',$,$,#${stPl},$,$,.ELEMENT.,0.)`);
   const storeys = [storey];
   let roofStorey: number | null = null;
   if (model.construction.roofHeight_ft) {
-    roofStorey = w.add(`IFCBUILDINGSTOREY(${gid()},$,'Roof',$,$,#${stPl},$,$,.ELEMENT.,${f(model.construction.roofHeight_ft * unit)})`);
+    roofStorey = w.add(`IFCBUILDINGSTOREY(${gid()},${w.oh},'Roof',$,$,#${stPl},$,$,.ELEMENT.,${f(model.construction.roofHeight_ft * unit)})`);
     storeys.push(roofStorey);
   }
-  w.add(`IFCRELAGGREGATES(${gid()},$,$,$,#${project},(#${site}))`);
-  w.add(`IFCRELAGGREGATES(${gid()},$,$,$,#${site},(#${building}))`);
-  w.add(`IFCRELAGGREGATES(${gid()},$,$,$,#${building},(${refs(storeys)}))`);
+  w.add(`IFCRELAGGREGATES(${gid()},${w.oh},$,$,#${project},(#${site}))`);
+  w.add(`IFCRELAGGREGATES(${gid()},${w.oh},$,$,#${site},(#${building}))`);
+  w.add(`IFCRELAGGREGATES(${gid()},${w.oh},$,$,#${building},(${refs(storeys)}))`);
 
   // Spaces side by side along X (positions are schematic, not a floor plan).
   const spaces: number[] = [];
@@ -109,24 +126,24 @@ function generate(model: BuildingModel): string {
     const p = w.add(`IFCCARTESIANPOINT((${f(x * unit)},0.,0.))`);
     const ax = w.add(`IFCAXIS2PLACEMENT3D(#${p},$,$)`);
     const pl = w.add(`IFCLOCALPLACEMENT(#${stPl},#${ax})`);
-    const sp = w.add(`IFCSPACE(${gid()},$,${s(a.name)},$,$,#${pl},$,${s(a.occupancy ?? "")},.ELEMENT.,.INTERNAL.,$)`);
+    const sp = w.add(`IFCSPACE(${gid()},${w.oh},${s(a.name)},$,$,#${pl},$,${s(a.occupancy ?? "")},.ELEMENT.,.INTERNAL.,$)`);
     spaces.push(sp);
     x += width + 10;
     const qs: number[] = [];
     if (a.floorArea_ft2) qs.push(w.add(`IFCQUANTITYAREA('NetFloorArea',$,$,${f(a.floorArea_ft2 / (FT_PER_M * FT_PER_M))},$)`));
     if (a.ceilingHeight_ft) qs.push(w.add(`IFCQUANTITYLENGTH('Height',$,$,${f(a.ceilingHeight_ft * unit)},$)`));
-    if (qs.length) w.add(`IFCRELDEFINESBYPROPERTIES(${gid()},$,$,$,(#${sp}),#${w.add(`IFCELEMENTQUANTITY(${gid()},$,'Qto_SpaceBaseQuantities',$,$,(${refs(qs)}))`)})`);
+    if (qs.length) w.add(`IFCRELDEFINESBYPROPERTIES(${gid()},${w.oh},$,$,(#${sp}),#${w.add(`IFCELEMENTQUANTITY(${gid()},${w.oh},'Qto_SpaceBaseQuantities',$,$,(${refs(qs)}))`)})`);
     pset(w, [sp], "Pset_SpaceFireSafetyRequirements", spaceFireProps(a));
     pset(w, [sp], "FM_Compliance", areaProps(a));
     if (a.proposedSprinklers?.length) {
-      const ids = sprinklers(w, "IFC4", a, unit, pl);
-      w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},$,'Sprinklers',$,(${refs(ids)}),#${sp})`);
+      const ids = [...sprinklers(w, "IFC4", a, unit, pl), ...pipes(w, "IFC4", a, unit, pl)];
+      w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},${w.oh},'Sprinklers and piping',$,(${refs(ids)}),#${sp})`);
     }
   }
-  if (spaces.length) w.add(`IFCRELAGGREGATES(${gid()},$,$,$,#${storey},(${refs(spaces)}))`);
+  if (spaces.length) w.add(`IFCRELAGGREGATES(${gid()},${w.oh},$,$,#${storey},(${refs(spaces)}))`);
 
   const roofPl = w.add(`IFCLOCALPLACEMENT(#${bldPl},#${axis})`);
-  const roof = w.add(`IFCROOF(${gid()},$,'Roof',$,$,#${roofPl},$,$,.FLAT_ROOF.)`);
+  const roof = w.add(`IFCROOF(${gid()},${w.oh},'Roof',$,$,#${roofPl},$,$,.FLAT_ROOF.)`);
   inStorey.push(roof);
   const roofProps: Prop[] = [];
   if (model.construction.roof.windRatingClass) roofProps.push(["FM_WindRating", label(`Class 1-${model.construction.roof.windRatingClass}`)]);
@@ -135,8 +152,8 @@ function generate(model: BuildingModel): string {
 
   for (const t of model.transformers) {
     const pl = w.add(`IFCLOCALPLACEMENT(#${sitePl},#${axis})`);
-    const tx = w.add(`IFCTRANSFORMER(${gid()},$,${s(t.name)},$,$,#${pl},$,$,$)`);
-    w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},$,$,$,(#${tx}),#${site})`);
+    const tx = w.add(`IFCTRANSFORMER(${gid()},${w.oh},${s(t.name)},$,$,#${pl},$,$,$)`);
+    w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},${w.oh},$,$,(#${tx}),#${site})`);
     pset(w, [tx], "FM_Compliance", [
       ["Fluid", label(t.fluid)],
       ["Volume_gal", real(t.volume_gal)],
@@ -144,7 +161,7 @@ function generate(model: BuildingModel): string {
       ["AdjacentWall", label(t.adjacentWall)],
     ]);
   }
-  w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},$,$,$,(${refs(inStorey)}),#${roofStorey ?? storey})`);
+  w.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${gid()},${w.oh},$,$,(${refs(inStorey)}),#${roofStorey ?? storey})`);
   pset(w, [building], "FM_Compliance", buildingProps(model));
 
   const date = new Date().toISOString().slice(0, 19);
@@ -165,21 +182,30 @@ function generate(model: BuildingModel): string {
 
 // ------------------------------------------------------------ shared pieces
 
-/** Sprinkler terminals at the proposed positions, 1 ft below the ceiling. */
+/** Height of branch-line centrelines below the ceiling (ft). */
+const PIPE_DROP_FT = 0.6;
+/** Sprinkler deflector below the ceiling (ft); the body reaches up to the branch line. */
+const HEAD_DROP_FT = 1;
+
+/** Sprinkler terminals at the proposed positions, 1 ft below the ceiling (or below the obstruction they sit under). */
 function sprinklers(w: Writer, schema: IfcIndex["schema"], a: Area, unit: number, relativeTo: number | null): number[] {
-  const z = Math.max(0, (a.ceilingHeight_ft ?? 10) - 1);
+  const ceiling = a.ceilingHeight_ft ?? 10;
   const type = a.sprinkler?.sprinklerType ?? "standard-spray";
   const ids: number[] = [];
+  const bottoms = new Map((a.obstructions ?? []).map((o) => [o.name ?? o.kind, o.bottom_ft]));
   for (const [n, p] of (a.proposedSprinklers ?? []).entries()) {
-    const pt = w.add(`IFCCARTESIANPOINT((${f(p.x_ft * unit)},${f(p.y_ft * unit)},${f(z * unit)}))`);
-    const ax = w.add(`IFCAXIS2PLACEMENT3D(#${pt},$,$)`);
-    const pl = w.add(`IFCLOCALPLACEMENT(${relativeTo !== null ? `#${relativeTo}` : "$"},#${ax})`);
+    const under = p.below ? bottoms.get(p.below) : null;
+    const z = Math.max(0, under != null ? under - 0.5 : ceiling - HEAD_DROP_FT);
+    const pl = placement(w, relativeTo, [p.x_ft * unit, p.y_ft * unit, z * unit]);
     const name = s(`SPR-${n + 1}`);
-    const desc = s(`Proposed ${type} sprinkler (FM Standards Checker)`);
+    const desc = s(`Proposed ${type} sprinkler${p.below ? ` below ${p.below}` : ""} (FM Standards Checker)`);
+    // Body: a 2.5 in diameter cylinder from the deflector up to the branch line (or 0.5 ft under an obstruction).
+    const rise = under != null ? 0.4 : HEAD_DROP_FT - PIPE_DROP_FT;
+    const rep = body(w, `head:${rise}`, 1.25 / 12 * unit, rise * unit);
     ids.push(
       schema === "IFC2X3"
-        ? w.add(`IFCFLOWTERMINAL(${gid()},$,${name},${desc},'Sprinkler',#${pl},$,$)`)
-        : w.add(`IFCFIRESUPPRESSIONTERMINAL(${gid()},$,${name},${desc},$,#${pl},$,$,.SPRINKLER.)`),
+        ? w.add(`IFCFLOWTERMINAL(${gid()},${w.oh},${name},${desc},'Sprinkler',#${pl},${rep},$)`)
+        : w.add(`IFCFIRESUPPRESSIONTERMINAL(${gid()},${w.oh},${name},${desc},$,#${pl},${rep},$,.SPRINKLER.)`),
     );
   }
   if (ids.length && a.sprinkler) {
@@ -195,13 +221,84 @@ function sprinklers(w: Writer, schema: IfcIndex["schema"], a: Area, unit: number
   return ids;
 }
 
+/** Proposed branch lines, cross main and riser as pipe segments with circular bodies. */
+function pipes(w: Writer, schema: IfcIndex["schema"], a: Area, unit: number, relativeTo: number | null): number[] {
+  const z = Math.max(0, (a.ceilingHeight_ft ?? 10) - PIPE_DROP_FT);
+  const ids: number[] = [];
+  for (const [n, p] of (a.proposedPipes ?? []).entries()) {
+    const r = (p.size_in / 2 / 12) * unit;
+    const name = s(`${p.kind === "branch" ? "BL" : p.kind === "cross-main" ? "CM" : "RS"}-${n + 1}`);
+    const desc = s(`Proposed ${p.size_in} in ${p.kind.replace("-", " ")} (FM Standards Checker)`);
+    let pl: number, length: number;
+    if (p.kind === "riser") {
+      pl = placement(w, relativeTo, [p.x1_ft * unit, p.y1_ft * unit, 0], [0, 0, 1], [1, 0, 0]);
+      length = z;
+    } else {
+      const dx = p.x2_ft - p.x1_ft, dy = p.y2_ft - p.y1_ft;
+      length = Math.hypot(dx, dy);
+      if (length < 1e-6) continue;
+      const d: [number, number, number] = [dx / length, dy / length, 0];
+      pl = placement(w, relativeTo, [p.x1_ft * unit, p.y1_ft * unit, z * unit], d, [0, 0, 1]);
+    }
+    const rep = body(w, null, r, length * unit);
+    ids.push(
+      schema === "IFC2X3"
+        ? w.add(`IFCFLOWSEGMENT(${gid()},${w.oh},${name},${desc},'Pipe',#${pl},${rep},$)`)
+        : w.add(`IFCPIPESEGMENT(${gid()},${w.oh},${name},${desc},$,#${pl},${rep},$,.RIGIDSEGMENT.)`),
+    );
+    pset(w, [ids[ids.length - 1]], "FM_Compliance", [
+      ["PipeKind", label(p.kind)],
+      ["NominalDiameter_in", real(p.size_in)],
+      ["Length_ft", real(p.kind === "riser" ? z : length)],
+      ["Status", label("Proposed")],
+    ]);
+  }
+  return ids;
+}
+
+function placement(w: Writer, relativeTo: number | null, at: number[], axis?: number[], ref?: number[]): number {
+  const pt = w.add(`IFCCARTESIANPOINT((${at.map(f).join(",")}))`);
+  const dir = (v?: number[]) => (v ? `#${w.add(`IFCDIRECTION((${v.map(f).join(",")}))`)}` : "$");
+  const ax = w.add(`IFCAXIS2PLACEMENT3D(#${pt},${dir(axis)},${dir(ref)})`);
+  return w.add(`IFCLOCALPLACEMENT(${relativeTo !== null ? `#${relativeTo}` : "$"},#${ax})`);
+}
+
+/**
+ * A circular-profile extrusion along local +Z, as a product shape ("$" when the
+ * file has no 3D context). Shapes with a key are shared via a representation map.
+ */
+function body(w: Writer, key: string | null, radius: number, depth: number): string {
+  if (w.ctx === null || depth <= 0) return "$";
+  const solid = () => {
+    const o2 = w.add("IFCCARTESIANPOINT((0.,0.))");
+    const prof = w.add(`IFCCIRCLEPROFILEDEF(.AREA.,$,#${w.add(`IFCAXIS2PLACEMENT2D(#${o2},$)`)},${f(radius)})`);
+    const o3 = w.add("IFCCARTESIANPOINT((0.,0.,0.))");
+    const up = w.add("IFCDIRECTION((0.,0.,1.))");
+    return w.add(`IFCEXTRUDEDAREASOLID(#${prof},#${w.add(`IFCAXIS2PLACEMENT3D(#${o3},$,$)`)},#${up},${f(depth)})`);
+  };
+  let item: number;
+  let kind = "SweptSolid";
+  if (key) {
+    const map = w.map(key, () => {
+      const rep = w.add(`IFCSHAPEREPRESENTATION(#${w.ctx},'Body','SweptSolid',(#${solid()}))`);
+      const o = w.add(`IFCAXIS2PLACEMENT3D(#${w.add("IFCCARTESIANPOINT((0.,0.,0.))")},$,$)`);
+      return w.add(`IFCREPRESENTATIONMAP(#${o},#${rep})`);
+    });
+    const op = w.add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#${w.add("IFCCARTESIANPOINT((0.,0.,0.))")},$,$)`);
+    item = w.add(`IFCMAPPEDITEM(#${map},#${op})`);
+    kind = "MappedRepresentation";
+  } else item = solid();
+  const rep = w.add(`IFCSHAPEREPRESENTATION(#${w.ctx},'Body','${kind}',(#${item}))`);
+  return `#${w.add(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${rep}))`)}`;
+}
+
 type Prop = [string, string | null];
 
 function pset(w: Writer, objects: number[], name: string, props: Prop[]) {
   const ids = props.filter(([, v]) => v !== null).map(([k, v]) => w.add(`IFCPROPERTYSINGLEVALUE(${s(k)},$,${v},$)`));
   if (!ids.length) return;
-  const set = w.add(`IFCPROPERTYSET(${gid()},$,${s(name)},$,(${refs(ids)}))`);
-  w.add(`IFCRELDEFINESBYPROPERTIES(${gid()},$,$,$,(${refs(objects)}),#${set})`);
+  const set = w.add(`IFCPROPERTYSET(${gid()},${w.oh},${s(name)},$,(${refs(ids)}))`);
+  w.add(`IFCRELDEFINESBYPROPERTIES(${gid()},${w.oh},$,$,(${refs(objects)}),#${set})`);
 }
 
 function spaceFireProps(a: Area): Prop[] {

@@ -33,6 +33,8 @@ export interface SprinklerLayout {
   conflicts: string[];
   /** Obstructions wider than the limit that get sprinklers underneath. */
   wideObstructions: string[];
+  /** Obstructions considered, in the same frame as the outline (for drawing). */
+  obstructions: { name: string; kind: Obstruction["kind"]; outline: Pt[] }[];
   /** Proposed branch lines and cross main. */
   pipes: PipeRun[];
   /** Sprinklers already in the model, kept as they are. */
@@ -226,6 +228,7 @@ export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"], 
     moved: obs.moved,
     conflicts: [...new Set(obs.conflicts)],
     wideObstructions: obs.wide,
+    obstructions: relevantObstructions(area).map((o) => ({ name: o.name ?? o.kind, kind: o.kind, outline: o.outline })),
     pipes: pipes.map(backPipe),
     existing: area.existingSprinklers ?? [],
     adjusted: pick.adjusted,

@@ -42,6 +42,12 @@ export interface IfcIndex {
   spaceIds: Set<number>;
   /** Multiply model length units by this to get feet. */
   lengthToFt: number;
+  /** Representation context for 3D body geometry, if the file has one. */
+  bodyContext: number | null;
+  /** An IfcOwnerHistory to reuse (required on IFC2X3 rooted entities). */
+  ownerHistory: number | null;
+  /** Object id -> names of the property sets already attached to it. */
+  psetNames: Map<number, Set<string>>;
 }
 
 export function indexIfc(text: string): IfcIndex {
@@ -50,14 +56,27 @@ export function indexIfc(text: string): IfcIndex {
   let buildingId: number | null = null;
   const spacePlacement = new Map<number, number | null>();
   const units: Entity[] = [];
+  let context: number | null = null;
+  let bodyContext: number | null = null;
+  let ownerHistory: number | null = null;
+  const psetNames = new Map<number, Set<string>>();
   for (const e of entities.values()) {
+    if (e.type === "IFCRELDEFINESBYPROPERTIES") {
+      const def = isRef(e.args[5]) ? entities.get(e.args[5].ref) : undefined;
+      const name = def ? unwrap(def.args[2]) : null;
+      if (typeof name === "string")
+        for (const o of (e.args[4] as unknown[]) ?? []) if (isRef(o)) psetNames.set(o.ref, (psetNames.get(o.ref) ?? new Set()).add(name));
+    }
     maxId = Math.max(maxId, e.id);
+    if (e.type === "IFCGEOMETRICREPRESENTATIONCONTEXT" && (context === null || unwrap(e.args[1]) === "Model")) context ??= e.id;
+    if (e.type === "IFCGEOMETRICREPRESENTATIONSUBCONTEXT" && unwrap(e.args[0]) === "Body" && bodyContext === null) bodyContext = e.id;
+    if (e.type === "IFCOWNERHISTORY" && ownerHistory === null) ownerHistory = e.id;
     if (e.type === "IFCBUILDING" && buildingId === null) buildingId = e.id;
     if (e.type === "IFCSPACE") spacePlacement.set(e.id, isRef(e.args[5]) ? e.args[5].ref : null);
     if (e.type === "IFCSIUNIT" || e.type === "IFCCONVERSIONBASEDUNIT") units.push(e);
   }
   const schema = /FILE_SCHEMA\s*\(\s*\(\s*'IFC2X3/i.test(text.slice(0, 2000)) ? "IFC2X3" : "IFC4";
-  return { maxId, schema, buildingId, spacePlacement, spaceIds: new Set(spacePlacement.keys()), lengthToFt: detectLengthFactor(units, []) };
+  return { maxId, schema, buildingId, spacePlacement, spaceIds: new Set(spacePlacement.keys()), lengthToFt: detectLengthFactor(units, []), bodyContext: bodyContext ?? context, ownerHistory, psetNames };
 }
 
 export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult {
@@ -350,7 +369,7 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
 
   // ---- data written back by this app's exporter ----
   let restored = false;
-  const saved = building ? str(prop(building.id, "FM_Compliance.ModelJSON")) : null;
+  const saved = building ? str(prop(building.id, "FM_Compliance.ModelJSON", "FM_Compliance_Proposed.ModelJSON")) : null;
   if (saved) {
     try {
       const { model: m } = normalizeModel(JSON.parse(saved));
@@ -475,7 +494,7 @@ function parseArgs(raw: string): unknown[] {
       const inner = parseValue() as unknown[];
       return { typed: m[1], value: inner[0] };
     }
-    const n = /^[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?\.?/.exec(s.slice(pos));
+    const n = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(s.slice(pos));
     if (n) {
       pos += n[0].length;
       return Number(n[0].replace(/\.$/, ""));
