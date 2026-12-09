@@ -1,4 +1,4 @@
-import { DRY_SYSTEM_AREA_FACTOR, HYDRAULICS, NONSTORAGE_DEMAND } from "./criteria";
+import { HYDRAULICS, NONSTORAGE_DEMAND, nonstorageDesign, storageHoseDuration } from "./criteria";
 import type { Area, BuildingModel } from "./model";
 
 /**
@@ -38,6 +38,21 @@ export const frictionPerFt = (q_gpm: number, nominal_in: number, c: number) => (
 const sizeFor = (q_gpm: number, maxV: number, min: number) => SIZES.find((n) => n >= min && (0.408 * q_gpm) / SCHEDULE_40[n] ** 2 <= maxV) ?? SIZES.at(-1)!;
 const nextSize = (n: number) => SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(n) + 1)];
 
+/**
+ * Hose allowance and supply duration for an area: DS 8-9 Table 14 for storage
+ * sprinklers (by the number of sprinklers in the ceiling design), DS 3-26 for
+ * nonstorage hazard categories.
+ */
+export function hoseAndDuration(a: Area): { hose_gpm: number; duration_min: number } | null {
+  const s = a.sprinkler;
+  if (s && (s.sprinklerType === "esfr" || s.sprinklerType === "control-mode-storage")) {
+    const cov = s.maxCoveragePerSprinkler_ft2 ?? (s.maxSpacing_ft ? s.maxSpacing_ft ** 2 : 100);
+    const n = s.designSprinklerCount ?? (s.designArea_ft2 ? Math.ceil(s.designArea_ft2 / cov - 1e-9) : 12);
+    return storageHoseDuration(n, cov > 100);
+  }
+  return a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory] : null;
+}
+
 export function calculateArea(a: Area): HydraulicResult | null {
   const s = a.sprinkler;
   if (!a.sprinklered || !s) return null;
@@ -56,9 +71,8 @@ export function calculateArea(a: Area): HydraulicResult | null {
     minFlow = k * Math.sqrt(minPressure);
   } else if (s.designDensity_gpm_ft2 && s.designArea_ft2 && coverage) {
     method = "density-area";
-    const crit = a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory] : null;
-    const areaFactor = s.systemType && s.systemType !== "wet" ? DRY_SYSTEM_AREA_FACTOR : 1;
-    const designArea = Math.max(s.designArea_ft2, crit ? crit.area_ft2 * areaFactor : 0);
+    const crit = a.hazardCategory ? nonstorageDesign(a.hazardCategory, a.ceilingHeight_ft, s.systemType) : null;
+    const designArea = Math.max(s.designArea_ft2, crit?.area_ft2 ?? 0);
     n = Math.ceil(designArea / coverage - 1e-9);
     minFlow = s.designDensity_gpm_ft2 * coverage;
     minPressure = Math.max(HYDRAULICS.minEndPressure_psi, (minFlow / k) ** 2);
@@ -103,7 +117,7 @@ export function calculateArea(a: Area): HydraulicResult | null {
     `${crossMain} in cross main; ${HYDRAULICS.feedMainLength_ft} ft of ${feed} in feed main (equivalent length incl. fittings); C = ${c}; ${HYDRAULICS.valveAllowance_psi} psi for valves and backflow preventer; ${fmtLen(elevation)} ft elevation`,
   );
 
-  const hose = s.sprinklerType === "esfr" ? HYDRAULICS.hoseEsfr_gpm : s.sprinklerType === "control-mode-storage" ? HYDRAULICS.hoseStorage_gpm : a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory].hose_gpm : 250;
+  const hose = hoseAndDuration(a)?.hose_gpm ?? 250;
   return {
     areaName: a.name,
     method,

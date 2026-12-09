@@ -1,12 +1,12 @@
 import {
-  DRY_SYSTEM_AREA_FACTOR,
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
   IGNITABLE,
-  IN_RACK,
+  inRackMaxIncrement,
   LITHIUM_ION,
   MIN_HAZARD_BY_OCCUPANCY,
   NONSTORAGE_DEMAND,
+  nonstorageDesign,
   STORAGE,
   requiredOpeningRating,
   transformerSeparation,
@@ -18,7 +18,7 @@ import type { Area, BuildingModel, HazardCategory, Sprinkler } from "./model";
 import { fieldKind, fieldLabel, getPath, setPath, type FieldKind, type Path } from "./paths";
 import { requiredRoofSnow, requiredWindClass } from "./rules/building";
 import { densityDesignAreas, governingDemand } from "./rules/storage-water";
-import { calculateBuilding, supplyPressureAt } from "./hydraulics";
+import { calculateBuilding, hoseAndDuration, supplyPressureAt } from "./hydraulics";
 import type { Finding, Severity } from "./types";
 
 export interface Change {
@@ -152,13 +152,14 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
     notes.push("Ceiling is too high or unknown for ESFR; control-mode storage sprinklers with in-rack sprinklers per DS 8-9 are proposed. Take density and area from the DS 8-9 tables.");
   } else {
     type = "standard-spray";
-    const crit = NONSTORAGE_DEMAND[hazard];
-    const areaFactor = system === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR;
+    const crit = nonstorageDesign(hazard, a.ceilingHeight_ft, system);
+    if (!crit) notes.push("DS 3-26 Table 2 gives no dry-system design above 60 ft; a wet system or a special design is needed.");
+    const dens = crit?.density_gpm_ft2 ?? 0.6;
     s.push(
-      set("kFactor", hazard === "HC-1" ? 5.6 : 8.0),
-      set("temperatureRating_F", hazard === "HC-1" ? 155 : 165),
-      set("designDensity_gpm_ft2", crit.density_gpm_ft2),
-      set("designArea_ft2", Math.round(crit.area_ft2 * areaFactor)),
+      set("kFactor", dens >= 0.45 ? 16.8 : dens >= 0.25 ? 11.2 : hazard === "HC-1" ? 5.6 : 8.0),
+      set("temperatureRating_F", system === "wet" ? 160 : hazard === "HC-3" ? 280 : 165),
+      set("designDensity_gpm_ft2", dens),
+      set("designArea_ft2", crit?.area_ft2 ?? 1200),
     );
   }
   s.push(set("systemType", system), set("sprinklerType", type));
@@ -227,8 +228,14 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   },
   "nonstorage-design-density": ({ i, area }) => {
     if (!area?.hazardCategory || !area.sprinkler) return null;
-    const crit = NONSTORAGE_DEMAND[area.hazardCategory];
-    const reqArea = Math.round(crit.area_ft2 * (area.sprinkler.systemType === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR));
+    const crit = nonstorageDesign(area.hazardCategory, area.ceilingHeight_ft, area.sprinkler.systemType);
+    if (!crit)
+      return {
+        action: "Convert to a wet system: DS 3-26 Table 2 gives no dry-system design for ceilings above 60 ft.",
+        changes: [set(ap(i, "sprinkler.systemType"), "wet")],
+        notes: ["The area must be kept above 40 °F (4 °C) for a wet system."],
+      };
+    const reqArea = crit.area_ft2;
     return {
       action: `Redesign for ${crit.density_gpm_ft2} gpm/ft² over ${reqArea} ft².`,
       changes: [
@@ -331,16 +338,17 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     return { action: `Enlarge the tank to ${need.toLocaleString("en-US")} gal.`, changes: [set("waterSupply.tankCapacity_gal", need)] };
   },
   "water-supply-duration": ({ m }) => {
-    const req = Math.max(...m.areas.map((a) => (a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory].duration_min : 0)));
+    const req = Math.max(0, ...m.areas.map((a) => hoseAndDuration(a)?.duration_min ?? 0));
     return { action: `Provide at least ${req} minutes of water, for example with a suction tank.`, changes: [set("waterSupply.duration_min", req)] };
   },
   "in-rack-vertical-spacing": ({ i, area }) => {
     if (!area?.storage) return null;
     const h = area.storage.height_ft;
-    const levels = h ? Math.max(1, Math.ceil(h / IN_RACK.maxVerticalSpacing_ft) - 1) : null;
-    const spacing = h && levels ? Math.round((h / (levels + 1)) * 10) / 10 : IN_RACK.maxVerticalSpacing_ft;
+    const max = inRackMaxIncrement(area.storage.commodity);
+    const levels = h ? Math.max(1, Math.ceil(h / max) - 1) : null;
+    const spacing = h && levels ? Math.round((h / (levels + 1)) * 10) / 10 : max;
     return {
-      action: levels ? `Use ${levels} in-rack levels, ${spacing} ft apart.` : `Add in-rack levels no more than ${IN_RACK.maxVerticalSpacing_ft} ft apart.`,
+      action: levels ? `Use ${levels} in-rack levels, ${spacing} ft apart.` : `Add in-rack levels no more than ${max} ft apart.`,
       changes: [...(levels ? [set(ap(i, "storage.inRackLevels"), levels)] : []), set(ap(i, "storage.inRackVerticalSpacing_ft"), spacing)],
     };
   },

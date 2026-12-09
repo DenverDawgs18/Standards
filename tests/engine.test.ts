@@ -4,7 +4,7 @@ import { evaluate } from "../src/shared/engine";
 import { parseIfc, parseRating } from "../src/shared/importers/ifc";
 import { emptyModel, normalizeModel } from "../src/shared/model";
 import { requiredWindClass } from "../src/shared/rules/building";
-import { transformerSeparation } from "../src/shared/criteria";
+import { nonstorageDesign, storageHoseDuration, transformerSeparation } from "../src/shared/criteria";
 
 const load = (f: string) => normalizeModel(JSON.parse(readFileSync(new URL(`../samples/${f}`, import.meta.url), "utf8")));
 const statusOf = (report: ReturnType<typeof evaluate>, ruleId: string, location?: string) =>
@@ -49,12 +49,20 @@ describe("sample models", () => {
 });
 
 describe("criteria", () => {
-  it("adds 30% design area for dry systems", () => {
+  it("uses DS 3-26 Table 2 design areas for dry systems", () => {
     const m = load("office-compliant.json").model;
-    m.areas[0].sprinkler!.systemType = "dry";
-    const r = evaluate(m);
-    expect(statusOf(r, "nonstorage-design-density", "Offices, floors 1–3")).toEqual(["fail"]);
-    m.areas[0].sprinkler!.designArea_ft2 = 1950;
+    const a = m.areas[0];
+    a.sprinkler!.systemType = "dry";
+    a.ceilingHeight_ft = 40; // HC-1, 30–45 ft: wet 0.2/2500, dry 0.2/3500
+    a.sprinkler!.designDensity_gpm_ft2 = 0.2;
+    a.sprinkler!.designArea_ft2 = 2500;
+    expect(nonstorageDesign("HC-1", 40, "dry")).toEqual({ density_gpm_ft2: 0.2, area_ft2: 3500 });
+    expect(nonstorageDesign("HC-3", 80, "dry")).toBeNull();
+    expect(storageHoseDuration(12)).toEqual({ hose_gpm: 250, duration_min: 60 });
+    expect(storageHoseDuration(15)).toEqual({ hose_gpm: 500, duration_min: 90 });
+    expect(storageHoseDuration(10, true)).toEqual({ hose_gpm: 500, duration_min: 120 });
+    expect(statusOf(evaluate(m), "nonstorage-design-density", "Offices, floors 1–3")).toEqual(["fail"]);
+    a.sprinkler!.designArea_ft2 = 3500;
     expect(statusOf(evaluate(m), "nonstorage-design-density", "Offices, floors 1–3")).toEqual(["pass"]);
   });
 
@@ -128,9 +136,13 @@ describe("hazard rules", () => {
   it("checks in-rack level spacing", () => {
     const m = base();
     const a = m.areas.find((x) => x.storage?.arrangement === "rack")!;
-    a.storage = { ...a.storage!, inRackSprinklers: true, inRackVerticalSpacing_ft: 12 };
+    // DS 8-9 Fig. 15: 15 ft for cartoned unexpanded plastic, 20 ft for Class 1–4.
+    a.storage = { ...a.storage!, commodity: "cartoned-unexpanded-plastic", inRackSprinklers: true, inRackVerticalSpacing_ft: 18 };
     expect(statusOf(evaluate(m), "in-rack-vertical-spacing", a.name)[0]).toBe("fail");
-    a.storage.inRackVerticalSpacing_ft = 10;
+    a.storage.inRackVerticalSpacing_ft = 15;
+    expect(statusOf(evaluate(m), "in-rack-vertical-spacing", a.name)[0]).toBe("pass");
+    a.storage.commodity = "class-4";
+    a.storage.inRackVerticalSpacing_ft = 18;
     expect(statusOf(evaluate(m), "in-rack-vertical-spacing", a.name)[0]).toBe("pass");
   });
   it("requires approved roof-mounted solar", () => {

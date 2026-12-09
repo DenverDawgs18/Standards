@@ -1,4 +1,4 @@
-import { IN_RACK, LITHIUM_ION } from "../criteria";
+import { inRackMaxIncrement, LITHIUM_ION } from "../criteria";
 import type { Rule } from "../types";
 import { needs, type Result } from "./helpers";
 
@@ -17,17 +17,18 @@ export const hazardRules: Rule[] = [
           const st = a.storage!;
           const n = needs({ "storage.inRackVerticalSpacing_ft": st.inRackVerticalSpacing_ft }, a.name);
           if (n) return n;
-          const required = `≤ ${IN_RACK.maxVerticalSpacing_ft} ft between in-rack levels (and floor to first level)`;
+          const max = inRackMaxIncrement(st.commodity);
+          const required = `≤ ${max} ft between in-rack levels (DS 8-9 Fig. 15${st.commodity ? "" : ", commodity unknown"})`;
           const actual = `${st.inRackVerticalSpacing_ft} ft`;
-          if (st.inRackVerticalSpacing_ft! <= IN_RACK.maxVerticalSpacing_ft) return { status: "pass", location: a.name, message: "In-rack levels are close enough together.", required, actual };
-          const levels = st.height_ft ? Math.ceil(st.height_ft / IN_RACK.maxVerticalSpacing_ft) - 1 : null;
+          if (st.inRackVerticalSpacing_ft! <= max) return { status: "pass", location: a.name, message: "In-rack levels are close enough together.", required, actual };
+          const levels = st.height_ft ? Math.ceil(st.height_ft / max) - 1 : null;
           return {
             status: "fail",
             location: a.name,
             message: `In-rack sprinkler levels are ${st.inRackVerticalSpacing_ft} ft apart.`,
             required,
             actual,
-            recommendation: `Add in-rack levels so no tier of storage is more than ${IN_RACK.maxVerticalSpacing_ft} ft from one${levels ? ` (about ${levels} levels for ${st.height_ft} ft of storage)` : ""}.`,
+            recommendation: `Add in-rack levels so no tier of storage is more than ${max} ft from one${levels ? ` (about ${levels} levels for ${st.height_ft} ft of storage)` : ""}.`,
           };
         });
     },

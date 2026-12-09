@@ -1,4 +1,4 @@
-import { OBSTRUCTION, SPACING } from "./criteria";
+import { OBSTRUCTION, obstructionRule, sprinklerSpacing } from "./criteria";
 import { bbox, centroid, clipToRect, distanceToPolygon, dominantAngle, extents, pointInPolygon, polygonArea, rectangle, rotate, type Pt } from "./geometry";
 import type { Area, HazardCategory, Obstruction, Sprinkler } from "./model";
 
@@ -63,10 +63,7 @@ export interface LayoutOptions {
 
 /** DS 2-0 spacing limits for a sprinkler type, hazard and ceiling height. */
 export function spacingLimits(type: NonNullable<Sprinkler["sprinklerType"]>, hazard: HazardCategory, ceiling_ft: number | null) {
-  const lim = SPACING[type];
-  let maxSpacing: number = lim.maxSpacing_ft;
-  if ("highCeiling_ft" in lim && (ceiling_ft ?? 0) > lim.highCeiling_ft) maxSpacing = lim.maxSpacingHighCeiling_ft;
-  return { minSpacing_ft: lim.minSpacing_ft as number, maxSpacing_ft: maxSpacing, maxCoverage_ft2: lim.maxCoverage_ft2[hazard] as number };
+  return sprinklerSpacing(type, hazard, ceiling_ft);
 }
 
 /**
@@ -356,10 +353,10 @@ function relevantObstructions(area: Area): Obstruction[] {
 }
 
 /**
- * DS 2-0 obstruction rules, simplified: keep sprinklers clear of narrow
- * obstructions by 3× their width (up to 2 ft; ESFR 1 ft from columns), moving
- * a sprinkler along its branch line or between lines only as far as the
- * spacing limit allows; add sprinklers under obstructions wider than 4 ft.
+ * DS 2-0 obstruction rules (see obstructionRule): keep sprinklers the required
+ * distance from beams and, for storage sprinklers, from objects below them,
+ * moving a sprinkler only as far as the spacing limit allows; add sprinklers
+ * under objects too wide to spray past.
  */
 function avoidObstructions(
   proposed: Pt[],
@@ -371,20 +368,23 @@ function avoidObstructions(
   sy: number,
   opts: LayoutOptions,
 ) {
-  const narrow = obstructions
-    .map((o) => ({ o, ext: o.outline.length >= 3 ? extents(o.outline) : { width: 0, length: 0, angle: 0 } }))
-    .filter(({ ext }) => ext.width <= OBSTRUCTION.wideObstruction_ft);
-  const wide = obstructions.filter((o) => o.outline.length >= 3 && extents(o.outline).width > OBSTRUCTION.wideObstruction_ft);
-  const clearance = (o: Obstruction, width: number) =>
-    opts.sprinklerType === "esfr" && o.kind === "column" ? OBSTRUCTION.esfrColumnClearance_ft : Math.min(OBSTRUCTION.clearanceFactor * Math.max(width, 0.25), OBSTRUCTION.maxClearance_ft);
-  if (!obstructions.length) return { positions: [...proposed] as (Pt & { below?: string })[], moved: 0, conflicts: [] as string[], wide: [] as string[] };
-  const blocked = (q: Pt) => narrow.find(({ o, ext }) => distanceToPolygon(q, o.outline) < clearance(o, ext.width) - 1e-6);
+  const storage = opts.sprinklerType === "esfr" || opts.sprinklerType === "control-mode-storage";
+  const rated = obstructions.map((o) => {
+    const ext = o.outline.length >= 3 ? extents(o.outline) : { width: 0, length: 0, angle: 0 };
+    return { o, ext, rule: obstructionRule(o.kind, ext.width, storage) };
+  });
+  const narrow = rated.filter((r) => !r.rule.under && r.rule.clearance_ft > 0);
+  const wide = rated.filter((r) => r.rule.under && r.o.outline.length >= 3).map((r) => r.o);
+  if (!narrow.length && !wide.length) return { positions: [...proposed] as (Pt & { below?: string })[], moved: 0, conflicts: [] as string[], wide: [] as string[] };
+  const blocked = (q: Pt) => narrow.find(({ o, rule }) => distanceToPolygon(q, o.outline) < rule.clearance_ft - 1e-6);
 
   const out: (Pt & { below?: string })[] = [];
   let moved = 0;
   const conflicts: string[] = [];
-  const slackX = Math.max(0, Math.min(sx / 2, limits.maxSpacing_ft - sx));
-  const slackY = Math.max(0, Math.min(sy / 2, limits.maxSpacing_ft - sy));
+  // Storage sprinklers may run 1 ft over the maximum spacing to clear an object (DS 2-0 2.5.4.5.4.3).
+  const maxSpacing = limits.maxSpacing_ft + (storage ? OBSTRUCTION.storageSpacingExtension_ft : 0);
+  const slackX = Math.max(0, Math.min(sx / 2, maxSpacing - sx));
+  const slackY = Math.max(0, Math.min(sy / 2, maxSpacing - sy));
   const offsets: [number, number][] = [];
   for (let dx = -slackX; dx <= slackX + 1e-9; dx += 0.5) for (let dy = -slackY; dy <= slackY + 1e-9; dy += 0.5) offsets.push([dx, dy]);
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));

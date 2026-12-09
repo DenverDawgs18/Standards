@@ -13,7 +13,7 @@ The tabs across the top follow the workflow:
 3. **Fix plan** — proposed fixes and questions, one at a time, then export.
 4. **Model** — every value the checks use, editable.
 
-Results support, but do not replace, review by a qualified fire protection engineer or FM engineer. The criteria values come from public summaries of the data sheets, not from the official tables.
+Results support, but do not replace, review by a qualified fire protection engineer or FM engineer. Sprinkler criteria come from the official tables in DS 2-0 (October 2021, interim revision July 2023), DS 3-26 (April 2019) and DS 8-9 (July 2021). Values for the other data sheets come from public summaries; each finding shows the edition its criteria were checked against.
 
 ## Importing a building
 
@@ -82,7 +82,7 @@ The layout drawing shows the room outline, new sprinklers (filled), existing one
 - **Room shape** comes from the IFC outline, else the width and length, else an assumed rectangle with proportions typical for the use (dashed). On an assumed outline you can type the real width and length and redraw.
 - **Existing sprinklers** in an IFC are kept; only the gaps are filled.
 - **The grid** runs parallel to the longest wall. The site picks the fewest sprinklers that keep spacing, coverage, minimum distance and distance to walls within DS 2-0 limits.
-- **Obstructions** from the IFC are kept clear: sprinklers move up to the spacing slack to stay min(3 × obstruction width, 2 ft) away, or 1 ft from columns for ESFR. Obstructions wider than 4 ft get sprinklers underneath, outlined in amber.
+- **Obstructions** from the IFC follow DS 2-0. Sprinklers stay more than 1 ft from a beam's centreline. Under nonstorage sprinklers, objects up to 4 ft wide are not obstructions and wider ones get sprinklers underneath. Under storage sprinklers (ESFR and control-mode), objects up to 6 in wide need 6 in clearance, up to 2 ft need 1 ft, and wider ones get sprinklers underneath; spacing may run 1 ft over the maximum to clear them. Sprinklers placed underneath are outlined in amber.
 - **Sloped ceilings** space sprinklers along the slope, so they sit closer together on the plan.
 - **Piping**: each row becomes a branch line to a cross main and a riser, sized by flow velocity.
 
@@ -144,14 +144,14 @@ About 33 checks across 24 data sheets. Each finding names its data sheet.
 | DS 2-81 | Control valves supervised |
 | DS 3-2 | Tank holds the demand for the required duration |
 | DS 3-7 | Fire pump FM Approved and covering the demand within 150% of rated flow |
-| DS 3-26 | Sprinklers throughout; design density and area by hazard category; hazard category suits the occupancy; water supply flow, pressure and duration; hydraulic demand against the supply |
+| DS 3-26 | Sprinklers throughout; design density and area by hazard category, ceiling height and wet/dry system (Table 2); sprinkler temperature rating; hazard category suits the occupancy; water supply flow, pressure and duration; hydraulic demand against the supply |
 | DS 4-5 | Extinguisher travel distance |
 | DS 5-4 | Outdoor transformer separation from buildings |
 | DS 5-32 | Data centers have sprinklers and smoke detection |
 | DS 5-33, 8-1 | Lithium-ion energy storage cut off (2 hr) and sprinklered; battery storage and charging flagged |
 | DS 5-40 | Waterflow alarm monitored off site |
 | DS 7-29 | Ignitable liquids cut off, contained, and at least HC-3 protection |
-| DS 8-9 | Storage over 5 ft has storage sprinklers; in-rack sprinklers for tall racks, levels at most 10 ft apart; ESFR ceiling height, slope (at most 2 in 12) and clearance to storage |
+| DS 8-9 | Storage over 5 ft has storage sprinklers; in-rack sprinklers for tall racks, levels within the Fig. 15 increment for the commodity (10–20 ft); hose allowance and duration by number of sprinklers (Table 14); ESFR ceiling height, slope (at most 2 in 12) and clearance to storage |
 
 ## Limits and troubleshooting
 

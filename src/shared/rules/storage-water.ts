@@ -1,5 +1,5 @@
-import { DRY_SYSTEM_AREA_FACTOR, FIRE_PUMP, NONSTORAGE_DEMAND, SLOPE, STORAGE } from "../criteria";
-import { calculateBuilding } from "../hydraulics";
+import { FIRE_PUMP, NONSTORAGE_DEMAND, nonstorageDesign, SLOPE, STORAGE } from "../criteria";
+import { calculateBuilding, hoseAndDuration } from "../hydraulics";
 import type { BuildingModel } from "../model";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
@@ -93,13 +93,14 @@ export const storageRules: Rule[] = [
 export function governingDemand(designAreas: BuildingModel["areas"]) {
   let worst = { name: "", demand: 0, sprinkler: 0, hose: 0 };
   for (const a of designAreas) {
-    const crit = NONSTORAGE_DEMAND[a.hazardCategory!];
     const s = a.sprinkler!;
-    const density = Math.max(s.designDensity_gpm_ft2!, crit.density_gpm_ft2);
-    const area = Math.max(s.designArea_ft2!, crit.area_ft2 * (s.systemType === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR));
+    const crit = nonstorageDesign(a.hazardCategory!, a.ceilingHeight_ft, s.systemType);
+    const hose = NONSTORAGE_DEMAND[a.hazardCategory!].hose_gpm;
+    const density = Math.max(s.designDensity_gpm_ft2!, crit?.density_gpm_ft2 ?? 0);
+    const area = Math.max(s.designArea_ft2!, crit?.area_ft2 ?? 0);
     const sprinklerDemand = density * area;
-    const demand = sprinklerDemand + crit.hose_gpm;
-    if (demand > worst.demand) worst = { name: a.name, demand, sprinkler: sprinklerDemand, hose: crit.hose_gpm };
+    const demand = sprinklerDemand + hose;
+    if (demand > worst.demand) worst = { name: a.name, demand, sprinkler: sprinklerDemand, hose };
   }
   return worst;
 }
@@ -207,8 +208,8 @@ export const waterRules: Rule[] = [
       const w = m.waterSupply;
       if (w.tankCapacity_gal === null) return [];
       const results = calculateBuilding(m);
-      const cats = m.areas.map((a) => a.hazardCategory).filter((c): c is "HC-1" | "HC-2" | "HC-3" => !!c);
-      const duration = w.duration_min ?? (cats.length ? Math.max(...cats.map((c) => NONSTORAGE_DEMAND[c].duration_min)) : null);
+      const reqs = m.areas.map(hoseAndDuration).filter((r) => r !== null);
+      const duration = w.duration_min ?? (reqs.length ? Math.max(...reqs.map((r) => r.duration_min)) : null);
       if (!results.length || duration === null) return [{ status: "unknown", message: "The demand or duration is not known, so the tank can't be sized.", missing: ["waterSupply.duration_min"] }];
       const flow = Math.max(...results.map((r) => r.totalFlow_gpm));
       const need = Math.ceil(flow * duration);
@@ -246,10 +247,11 @@ export const waterRules: Rule[] = [
     category: "Water supply",
     severity: "high",
     run(m) {
-      const cats = m.areas.map((a) => a.hazardCategory).filter((c): c is "HC-1" | "HC-2" | "HC-3" => !!c);
-      const n = needs({ "waterSupply.duration_min": m.waterSupply.duration_min, "areas[].hazardCategory": cats.length ? cats : null });
+      const reqs = m.areas.map(hoseAndDuration).filter((r) => r !== null);
+      const n = needs({ "waterSupply.duration_min": m.waterSupply.duration_min, "areas[].hazardCategory": reqs.length ? reqs : null });
       if (n) return [n];
-      const req = Math.max(...cats.map((c) => NONSTORAGE_DEMAND[c].duration_min));
+      // DS 3-26 2.3.1.13 (nonstorage) and DS 8-9 Table 14 (storage).
+      const req = Math.max(...reqs.map((r) => r.duration_min));
       const d = m.waterSupply.duration_min!;
       if (d >= req) return [{ status: "pass", message: "Supply duration is sufficient.", required: `≥ ${req} min`, actual: `${d} min` }];
       return [{ status: "fail", message: "The supply cannot sustain the demand for the required duration.", required: `≥ ${req} min`, actual: `${d} min`, recommendation: "Increase stored water (tank capacity) or confirm the municipal supply duration." }];

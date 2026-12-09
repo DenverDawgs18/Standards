@@ -168,15 +168,19 @@ describe("sprinkler placement", () => {
       ...[25, 50, 75].map((x, i) => ({ kind: "column" as const, name: `C${i}`, outline: square(x, 30, 1.5), bottom_ft: 0 })),
       { kind: "duct" as const, name: "Duct", outline: square(50, 10, 6, 100), bottom_ft: 16 },
     ];
-    const lay = layoutSprinklers(room, lim)!;
+    // Storage sprinklers (DS 2-0 Table 2.5.4.5.4.1): a 1.5 ft column needs 1 ft from its face; objects over 2 ft get heads below.
+    const lay = layoutSprinklers(room, spacingLimits("esfr", "HC-3", 20), { sprinklerType: "esfr" })!;
     expect(lay.conflicts).toEqual([]);
     for (const o of room.obstructions.filter((o) => o.kind === "column"))
       for (const p of lay.positions) {
         const c = { x: (o.outline[0].x_ft + o.outline[1].x_ft) / 2, y: (o.outline[0].y_ft + o.outline[2].y_ft) / 2 };
-        // 1.5 ft column: clear by min(3 x 1.5, 2) = 2 ft from its face.
-        expect(Math.max(Math.abs(p.x_ft - c.x), Math.abs(p.y_ft - c.y))).toBeGreaterThanOrEqual(0.75 + 2 - 1e-6);
+        expect(Math.max(Math.abs(p.x_ft - c.x), Math.abs(p.y_ft - c.y))).toBeGreaterThanOrEqual(0.75 + 1 - 1e-6);
       }
     expect(lay.positions.some((p) => p.below === "Duct")).toBe(true);
+    // Nonstorage sprinklers (DS 2-0 2.5.4.5.3): objects up to 4 ft wide are not obstructions; the 6 ft duct is.
+    const ns = layoutSprinklers(room, lim)!;
+    expect(ns.positions.some((p) => p.below === "Duct")).toBe(true);
+    expect(ns.positions.some((p) => p.below?.startsWith("C"))).toBe(false);
     expect(lay.pipes.some((p) => p.kind === "cross-main")).toBe(true);
     expect(lay.pipes.filter((p) => p.kind === "riser")).toHaveLength(1);
   });

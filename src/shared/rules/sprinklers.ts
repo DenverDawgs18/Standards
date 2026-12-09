@@ -1,9 +1,7 @@
 import {
-  DRY_SYSTEM_AREA_FACTOR,
   MIN_HAZARD_BY_OCCUPANCY,
-  NONSTORAGE_DEMAND,
-  NONSTORAGE_MAX_SIMPLE_CEILING_FT,
-  SPACING,
+  nonstorageDesign,
+  sprinklerSpacing,
   STORAGE,
 } from "../criteria";
 import type { Area } from "../model";
@@ -85,20 +83,19 @@ export const sprinklerRules: Rule[] = [
             a.name,
           );
           if (n) return n;
-          const crit = NONSTORAGE_DEMAND[a.hazardCategory!];
-          const areaFactor = s!.systemType === "wet" ? 1 : DRY_SYSTEM_AREA_FACTOR;
-          const reqArea = crit.area_ft2 * areaFactor;
-          const required = `${crit.density_gpm_ft2} gpm/ft² over ${fmt(reqArea)} ft²${areaFactor > 1 ? ` (${s!.systemType} system: +30% area)` : ""}`;
+          const crit = nonstorageDesign(a.hazardCategory!, a.ceilingHeight_ft, s!.systemType);
           const actual = `${s!.designDensity_gpm_ft2} gpm/ft² over ${fmt(s!.designArea_ft2!)} ft²`;
-          if (a.ceilingHeight_ft! > NONSTORAGE_MAX_SIMPLE_CEILING_FT)
+          if (!crit)
             return {
-              status: "warning",
+              status: "fail",
               location: a.name,
-              message: `Ceiling is ${a.ceilingHeight_ft} ft; above ${NONSTORAGE_MAX_SIMPLE_CEILING_FT} ft DS 3-26 sets demand by ceiling height and sprinkler type, which this tool does not tabulate.`,
-              required: "Per DS 3-26 high-ceiling tables",
+              message: `DS 3-26 Table 2 gives no ${s!.systemType} design for a ${a.ceilingHeight_ft} ft ceiling.`,
+              required: a.ceilingHeight_ft! > 100 ? "Ceiling up to 100 ft" : "Wet system above 60 ft",
               actual,
-              recommendation: "Have the design checked against the DS 3-26 tables for this ceiling height.",
+              recommendation: "Use a wet system; for ceilings above 100 ft consult FM.",
             };
+          const reqArea = crit.area_ft2;
+          const required = `${crit.density_gpm_ft2} gpm/ft² over ${fmt(reqArea)} ft² (DS 3-26 Table 2, ${s!.systemType}, ${a.ceilingHeight_ft} ft ceiling)`;
           const lowDensity = s!.designDensity_gpm_ft2! + 1e-9 < crit.density_gpm_ft2;
           const smallArea = s!.designArea_ft2! < reqArea;
           if (!lowDensity && !smallArea) return { status: "pass", location: a.name, message: "Design density and area meet the criteria.", required, actual };
@@ -134,10 +131,9 @@ export const sprinklerRules: Rule[] = [
             a.name,
           );
           if (n) return n;
-          const lim = SPACING[s!.sprinklerType!];
-          let maxSpacing: number = lim.maxSpacing_ft;
-          if ("highCeiling_ft" in lim && (a.ceilingHeight_ft ?? 0) > lim.highCeiling_ft) maxSpacing = lim.maxSpacingHighCeiling_ft;
-          const maxCov = lim.maxCoverage_ft2[a.hazardCategory!];
+          const lim = sprinklerSpacing(s!.sprinklerType!, a.hazardCategory!, a.ceilingHeight_ft);
+          const maxSpacing = lim.maxSpacing_ft;
+          const maxCov = lim.maxCoverage_ft2;
           const problems: string[] = [];
           if (s!.maxSpacing_ft! > maxSpacing) problems.push(`spacing ${s!.maxSpacing_ft} ft exceeds ${maxSpacing} ft`);
           if (s!.minSpacing_ft !== null && s!.minSpacing_ft < lim.minSpacing_ft) problems.push(`spacing ${s!.minSpacing_ft} ft is below the ${lim.minSpacing_ft} ft minimum (cold-soldering risk)`);
@@ -201,12 +197,26 @@ export const sprinklerRules: Rule[] = [
               message: `ESFR rated ${t}°F; most FM ESFR designs assume ordinary (≈165°F) or intermediate (≈212°F) ratings.`,
               recommendation: "Confirm the temperature rating used in the DS 8-9 design table.",
             };
-          if (!isStorage && t! > 225)
+          // DS 3-26 2.3.1.5–2.3.1.6.1: wet systems 160°F (212°F only where ambient exceeds 100°F);
+          // dry systems 280°F, with 165°F acceptable for HC-1 and HC-2.
+          const dry = a.sprinkler!.systemType === "dry" || a.sprinkler!.systemType === "preaction";
+          if (!isStorage && !dry && t! > 175)
             return {
               status: "warning",
               location: a.name,
-              message: `${t}°F sprinklers in a nonstorage area respond slowly unless the ambient temperature calls for them.`,
-              recommendation: "Use ordinary-temperature sprinklers unless ceiling ambient temperatures require higher ratings.",
+              message: `${t}°F sprinklers on a wet system in a nonstorage area. DS 3-26 calls for 160°F, and 212°F only where the ceiling ambient exceeds 100°F.`,
+              required: "160°F (212°F where ambient > 100°F)",
+              actual: `${t}°F`,
+              recommendation: "Use 160°F sprinklers unless the ambient temperature at the ceiling is above 100°F.",
+            };
+          if (!isStorage && dry && a.hazardCategory === "HC-3" && t! < 250)
+            return {
+              status: "warning",
+              location: a.name,
+              message: `${t}°F sprinklers on a ${a.sprinkler!.systemType} system in an HC-3 area. DS 3-26 calls for 280°F on dry systems (165°F is accepted only for HC-1 and HC-2).`,
+              required: "280°F",
+              actual: `${t}°F`,
+              recommendation: "Use 280°F sprinklers on the dry system.",
             };
           return { status: "pass", location: a.name, message: `${t}°F rating is appropriate.` };
         });
