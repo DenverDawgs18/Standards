@@ -1,6 +1,6 @@
-import { SPACING } from "./criteria";
-import { bbox, centroid, clipToRect, dominantAngle, pointInPolygon, polygonArea, rectangle, rotate, type Pt } from "./geometry";
-import type { Area, HazardCategory, Sprinkler } from "./model";
+import { OBSTRUCTION, SPACING } from "./criteria";
+import { bbox, centroid, clipToRect, distanceToPolygon, dominantAngle, extents, pointInPolygon, polygonArea, rectangle, rotate, type Pt } from "./geometry";
+import type { Area, HazardCategory, Obstruction, Sprinkler } from "./model";
 
 export type LayoutBasis = "geometry" | "dimensions" | "assumed";
 
@@ -23,8 +23,18 @@ export interface SprinklerLayout {
   coverage_ft2: number;
   /** Closest distance between any two sprinklers (existing or new). */
   minDistance_ft: number | null;
-  /** New sprinklers. */
-  positions: Pt[];
+  /** New sprinklers ("below" names the obstruction a sprinkler sits under). */
+  positions: (Pt & { below?: string })[];
+  /** Ceiling slope used: spacing and coverage are measured along the slope. */
+  slope_deg: number;
+  /** Sprinklers nudged to keep clear of beams, columns, ducts or lights. */
+  moved: number;
+  /** Sprinklers that could not be moved clear of an obstruction (need a designer's call). */
+  conflicts: string[];
+  /** Obstructions wider than the limit that get sprinklers underneath. */
+  wideObstructions: string[];
+  /** Proposed branch lines and cross main. */
+  pipes: PipeRun[];
   /** Sprinklers already in the model, kept as they are. */
   existing: Pt[];
   /** Sprinklers moved off the grid to sit inside an irregular room. */
@@ -32,6 +42,21 @@ export interface SprinklerLayout {
   /** Grid lines placed on the room's corners, with even spacing within each strip. */
   snapped: boolean;
   limits: { minSpacing_ft: number; maxSpacing_ft: number; maxCoverage_ft2: number };
+}
+
+export interface PipeRun {
+  kind: "branch" | "cross-main" | "riser";
+  x1_ft: number;
+  y1_ft: number;
+  x2_ft: number;
+  y2_ft: number;
+  size_in: number;
+}
+
+export interface LayoutOptions {
+  /** ESFR keeps a different (smaller) clearance from columns. */
+  sprinklerType?: Sprinkler["sprinklerType"];
+  kFactor?: number | null;
 }
 
 /** DS 2-0 spacing limits for a sprinkler type, hazard and ceiling height. */
@@ -81,13 +106,21 @@ export function roomOutline(area: Area): { outline: Pt[]; basis: LayoutBasis; as
  *    so no sprinkler is outside the room and no corner is left uncovered.
  * 4. Cells that already hold an existing sprinkler are left alone.
  */
-export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"]): SprinklerLayout | null {
+export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"], opts: LayoutOptions = {}): SprinklerLayout | null {
   const room = roomOutline(area);
   if (!room) return null;
   const angle = dominantAngle(room.outline);
-  // Work in a frame where the longest wall is horizontal.
-  const poly = room.outline.map((q) => rotate(q, -angle));
-  const existing = (area.existingSprinklers ?? []).map((q) => rotate(q, -angle));
+  // Work in a frame where the longest wall is horizontal. On a sloped ceiling, spacing is
+  // measured along the slope (assumed to run across the room), so stretch y to slope distances.
+  const slope = Math.min(Math.max(area.ceilingSlope_deg ?? 0, 0), 60);
+  const stretch = 1 / Math.cos((slope * Math.PI) / 180);
+  const toFrame = (q: Pt): Pt => {
+    const r = rotate(q, -angle);
+    return { x_ft: r.x_ft, y_ft: r.y_ft * stretch };
+  };
+  const poly = room.outline.map(toFrame);
+  const existing = (area.existingSprinklers ?? []).map(toFrame);
+  const obstructions = relevantObstructions(area).map((o) => ({ ...o, outline: o.outline.map(toFrame) }));
   const { x0, y0, x1, y1 } = bbox(poly);
   const W = x1 - x0;
   const L = y1 - y0;
@@ -97,13 +130,14 @@ export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"]):
   const c0 = Math.max(1, Math.ceil(W / target - 1e-9));
   const r0 = Math.max(1, Math.ceil(L / target - 1e-9));
 
-  type Option = { snapped: boolean; xs: number[]; ys: number[]; proposed: Pt[]; adjusted: number; maxCell: number; minDist: number | null };
+  type Option = { snapped: boolean; xs: number[]; ys: number[]; proposed: Pt[]; adjusted: number; maxCell: number; minDist: number | null; obs: ReturnType<typeof avoidObstructions> };
   let best: Option | null = null;
   const sx = (o: Option) => maxGap(o.xs);
   const sy = (o: Option) => maxGap(o.ys);
   // Fewest sprinklers wins, but an off-grid sprinkler counts as two: it breaks the
   // branch-line pattern and costs fittings. Then squarer cells, then fewer off-grid.
-  const score = (o: Option) => o.proposed.length + 2 * o.adjusted;
+  // An obstruction the grid can't keep clear of costs four (it needs a designer's fix).
+  const score = (o: Option) => o.proposed.length + 2 * o.adjusted + 4 * o.obs.conflicts.length + 0.1 * o.obs.moved;
   const better = (a: Option, b: Option | null) => {
     if (!b) return true;
     if (Math.abs(score(a) - score(b)) > 1e-6) return score(a) < score(b);
@@ -113,7 +147,10 @@ export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"]):
   };
   const consider = (xs: number[], ys: number[], snapped = false) => {
     const opt = tryLines(poly, existing, xs, ys, limits);
-    if (opt && better({ snapped, xs, ys, ...opt }, best)) best = { snapped, xs, ys, ...opt };
+    if (!opt) return;
+    const obs = avoidObstructions(opt.proposed, existing, obstructions, poly, limits, maxGap(xs), maxGap(ys), opts);
+    const cand: Option = { snapped, xs, ys, ...opt, obs };
+    if (better(cand, best)) best = cand;
   };
 
   // (a) Uniform grids over the whole room, optionally shifted onto an existing sprinkler.
@@ -159,9 +196,17 @@ export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"]):
   if (!best) return null;
   const pick: Option = best;
 
-  const back = (q: Pt) => {
-    const r = rotate(q, angle);
-    return { x_ft: round(r.x_ft), y_ft: round(r.y_ft) };
+  const obs = pick.obs;
+  const pipes = routePipes([...existing, ...obs.positions.filter((p) => !p.below)], opts);
+
+  const back = <T extends Pt>(q: T): T => {
+    const r = rotate({ x_ft: q.x_ft, y_ft: q.y_ft / stretch }, angle);
+    return { ...q, x_ft: round(r.x_ft), y_ft: round(r.y_ft) };
+  };
+  const backPipe = (p: PipeRun): PipeRun => {
+    const a = back({ x_ft: p.x1_ft, y_ft: p.y1_ft });
+    const b = back({ x_ft: p.x2_ft, y_ft: p.y2_ft });
+    return { kind: p.kind, x1_ft: a.x_ft, y1_ft: a.y_ft, x2_ft: b.x_ft, y2_ft: b.y_ft, size_in: p.size_in };
   };
   return {
     basis: room.basis,
@@ -176,7 +221,12 @@ export function layoutSprinklers(area: Area, limits: SprinklerLayout["limits"]):
     spacingY_ft: round(sy(pick)),
     coverage_ft2: round(Math.min(pick.maxCell, roomArea)),
     minDistance_ft: pick.minDist === null ? null : round(pick.minDist),
-    positions: pick.proposed.map(back),
+    positions: obs.positions.map(back),
+    slope_deg: slope,
+    moved: obs.moved,
+    conflicts: [...new Set(obs.conflicts)],
+    wideObstructions: obs.wide,
+    pipes: pipes.map(backPipe),
     existing: area.existingSprinklers ?? [],
     adjusted: pick.adjusted,
     snapped: pick.snapped,
@@ -291,3 +341,127 @@ function nearestInside(clip: Pt[], poly: Pt[], target: Pt): Pt | null {
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
+
+// ------------------------------------------------------------ obstructions
+
+/** Obstructions that can block sprinkler discharge: columns always, others when near the ceiling. */
+function relevantObstructions(area: Area): Obstruction[] {
+  const ceiling = area.ceilingHeight_ft;
+  return (area.obstructions ?? []).filter(
+    (o) => o.outline.length >= 1 && (o.kind === "column" || ceiling === null || o.bottom_ft === null || o.bottom_ft > ceiling * 0.5),
+  );
+}
+
+/**
+ * DS 2-0 obstruction rules, simplified: keep sprinklers clear of narrow
+ * obstructions by 3× their width (up to 2 ft; ESFR 1 ft from columns), moving
+ * a sprinkler along its branch line or between lines only as far as the
+ * spacing limit allows; add sprinklers under obstructions wider than 4 ft.
+ */
+function avoidObstructions(
+  proposed: Pt[],
+  existing: Pt[],
+  obstructions: Obstruction[],
+  poly: Pt[],
+  limits: SprinklerLayout["limits"],
+  sx: number,
+  sy: number,
+  opts: LayoutOptions,
+) {
+  const narrow = obstructions
+    .map((o) => ({ o, ext: o.outline.length >= 3 ? extents(o.outline) : { width: 0, length: 0, angle: 0 } }))
+    .filter(({ ext }) => ext.width <= OBSTRUCTION.wideObstruction_ft);
+  const wide = obstructions.filter((o) => o.outline.length >= 3 && extents(o.outline).width > OBSTRUCTION.wideObstruction_ft);
+  const clearance = (o: Obstruction, width: number) =>
+    opts.sprinklerType === "esfr" && o.kind === "column" ? OBSTRUCTION.esfrColumnClearance_ft : Math.min(OBSTRUCTION.clearanceFactor * Math.max(width, 0.25), OBSTRUCTION.maxClearance_ft);
+  if (!obstructions.length) return { positions: [...proposed] as (Pt & { below?: string })[], moved: 0, conflicts: [] as string[], wide: [] as string[] };
+  const blocked = (q: Pt) => narrow.find(({ o, ext }) => distanceToPolygon(q, o.outline) < clearance(o, ext.width) - 1e-6);
+
+  const out: (Pt & { below?: string })[] = [];
+  let moved = 0;
+  const conflicts: string[] = [];
+  const slackX = Math.max(0, Math.min(sx / 2, limits.maxSpacing_ft - sx));
+  const slackY = Math.max(0, Math.min(sy / 2, limits.maxSpacing_ft - sy));
+  const offsets: [number, number][] = [];
+  for (let dx = -slackX; dx <= slackX + 1e-9; dx += 0.5) for (let dy = -slackY; dy <= slackY + 1e-9; dy += 0.5) offsets.push([dx, dy]);
+  offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+
+  for (let i = 0; i < proposed.length; i++) {
+    const p = proposed[i];
+    const hit = blocked(p);
+    if (!hit) {
+      out.push(p);
+      continue;
+    }
+    const reach = limits.minSpacing_ft + Math.hypot(slackX, slackY);
+    const others = [...existing, ...out, ...proposed.slice(i + 1)].filter((o) => Math.abs(o.x_ft - p.x_ft) <= reach && Math.abs(o.y_ft - p.y_ft) <= reach);
+    const ok = offsets
+      .map(([dx, dy]) => ({ x_ft: p.x_ft + dx, y_ft: p.y_ft + dy }))
+      .find((q) => pointInPolygon(q, poly) && !blocked(q) && others.every((o) => Math.hypot(o.x_ft - q.x_ft, o.y_ft - q.y_ft) >= limits.minSpacing_ft - 1e-6));
+    if (ok) {
+      out.push(ok);
+      moved++;
+    } else {
+      out.push(p);
+      conflicts.push(hit.o.name ?? hit.o.kind);
+    }
+  }
+
+  // Sprinklers under wide obstructions, spaced along their length.
+  for (const o of wide) {
+    const ext = extents(o.outline);
+    const c = centroid(o.outline);
+    const n = Math.max(1, Math.ceil(ext.length / limits.maxSpacing_ft - 1e-9));
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n - 0.5;
+      const q = { x_ft: c.x_ft + Math.cos(ext.angle) * t * ext.length, y_ft: c.y_ft + Math.sin(ext.angle) * t * ext.length };
+      if (pointInPolygon(q, poly)) out.push({ ...q, below: o.name ?? o.kind });
+    }
+  }
+  return { positions: out, moved, conflicts, wide: wide.map((o) => o.name ?? o.kind) };
+}
+
+// ------------------------------------------------------------ piping
+
+/**
+ * Branch lines along each row of sprinklers and one cross main across them, at the
+ * column that the most rows reach. Rows that don't reach it get an arm-over.
+ * Sizes follow common pipe-schedule practice and are indicative only.
+ */
+export function routePipes(sprinklers: Pt[], opts: LayoutOptions = {}): PipeRun[] {
+  if (!sprinklers.length) return [];
+  const sorted = [...sprinklers].sort((a, b) => a.y_ft - b.y_ft);
+  const rows: Pt[][] = [];
+  for (const p of sorted) {
+    const row = rows.at(-1);
+    if (row && Math.abs(row[0].y_ft - p.y_ft) < 0.75) row.push(p);
+    else rows.push([p]);
+  }
+  const k = opts.kFactor ?? (opts.sprinklerType === "esfr" ? 25.2 : 5.6);
+  const bump = k >= 11.2 ? 2 : k >= 8 ? 1 : 0;
+  const sizes = [1, 1.25, 1.5, 2, 2.5, 3, 4];
+  const branchSize = (n: number) => sizes[Math.min(sizes.length - 1, (n <= 2 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : n <= 8 ? 3 : 4) + bump)];
+
+  const columns = [...new Set(sprinklers.map((p) => Math.round(p.x_ft * 2) / 2))];
+  const cx = sprinklers.reduce((t, p) => t + p.x_ft, 0) / sprinklers.length;
+  const reach = (x: number) => rows.filter((r) => Math.min(...r.map((p) => p.x_ft)) - 0.5 <= x && x <= Math.max(...r.map((p) => p.x_ft)) + 0.5).length;
+  const xm = columns.sort((a, b) => reach(b) - reach(a) || Math.abs(a - cx) - Math.abs(b - cx))[0];
+
+  const pipes: PipeRun[] = [];
+  for (const row of rows) {
+    const y = row.reduce((t, p) => t + p.y_ft, 0) / row.length;
+    const lo = Math.min(xm, ...row.map((p) => p.x_ft));
+    const hi = Math.max(xm, ...row.map((p) => p.x_ft));
+    // Size each side of the cross main by the sprinklers it feeds.
+    const left = row.filter((p) => p.x_ft < xm - 0.25).length;
+    const right = row.filter((p) => p.x_ft > xm + 0.25).length;
+    if (lo < xm - 0.01) pipes.push({ kind: "branch", x1_ft: lo, y1_ft: y, x2_ft: xm, y2_ft: y, size_in: branchSize(Math.max(left, 1)) });
+    if (hi > xm + 0.01) pipes.push({ kind: "branch", x1_ft: xm, y1_ft: y, x2_ft: hi, y2_ft: y, size_in: branchSize(Math.max(right, 1)) });
+  }
+  const ys = rows.map((r) => r.reduce((t, p) => t + p.y_ft, 0) / r.length);
+  const total = sprinklers.length;
+  const main = k >= 11.2 ? (total > 60 ? 6 : 4) : total <= 30 ? 3 : total <= 100 ? 4 : 6;
+  if (ys.length > 1) pipes.push({ kind: "cross-main", x1_ft: xm, y1_ft: ys[0], x2_ft: xm, y2_ft: ys.at(-1)!, size_in: main });
+  pipes.push({ kind: "riser", x1_ft: xm, y1_ft: ys[0], x2_ft: xm, y2_ft: ys[0], size_in: main });
+  return pipes;
+}

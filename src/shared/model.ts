@@ -115,9 +115,22 @@ export const Area = z.object({
     .nullable()
     .describe("Sprinklers already installed or designed, in the same coordinates as the footprint"),
   proposedSprinklers: z
-    .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
+    .array(z.object({ x_ft: z.number(), y_ft: z.number(), below: z.string().optional().describe("Name of the obstruction this sprinkler sits under") }))
     .nullable()
     .describe("Sprinkler positions proposed by the fix plan, in the same coordinates as the footprint (or from the room's corner)"),
+  proposedPipes: z
+    .array(
+      z.object({
+        kind: z.enum(["branch", "cross-main", "riser"]),
+        x1_ft: z.number(),
+        y1_ft: z.number(),
+        x2_ft: z.number(),
+        y2_ft: z.number(),
+        size_in: z.number(),
+      }),
+    )
+    .nullable()
+    .describe("Proposed sprinkler piping: branch lines, cross main and riser location"),
 });
 export type Area = z.infer<typeof Area>;
 
@@ -297,6 +310,7 @@ export function emptyArea(id: string, name: string): Area {
     footprint: null,
     existingSprinklers: null,
     proposedSprinklers: null,
+    proposedPipes: null,
   };
 }
 

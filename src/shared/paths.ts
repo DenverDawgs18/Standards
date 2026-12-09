@@ -68,7 +68,7 @@ export function leafPaths(v: unknown, prefix = ""): Path[] {
   return v === null || v === undefined ? [] : [prefix];
 }
 
-const isLeafArray = (p: string) => /(proposedSprinklers|existingSprinklers|footprint|obstructions|separates)$/.test(p);
+const isLeafArray = (p: string) => /(proposedSprinklers|proposedPipes|existingSprinklers|footprint|obstructions|separates)$/.test(p);
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // ------------------------------------------------------------- field info

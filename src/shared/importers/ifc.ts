@@ -1,5 +1,5 @@
-import { pointInPolygon, polygonArea, type Pt } from "../geometry";
-import { emptyArea, emptyModel, emptySprinkler, normalizeModel, type Area, type BuildingModel, type FireWall } from "../model";
+import { convexHull, pointInPolygon, polygonArea, type Pt } from "../geometry";
+import { emptyArea, emptyModel, emptySprinkler, normalizeModel, type Area, type BuildingModel, type FireWall, type Obstruction } from "../model";
 
 /**
  * Lightweight IFC (STEP / ISO-10303-21) reader.
@@ -163,13 +163,67 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
   // ---- geometry: placements, space outlines, sprinkler positions ----
   const geo = makeGeometry(get);
   const spaces = all("IFCSPACE");
-  const spaceGeo = new Map<number, { xf: Xf; local: Pt[]; world: Pt[]; depth: number | null }>();
+  const spaceGeo = new Map<number, { xf: Xf; m3: M3; local: Pt[]; world: Pt[]; depth: number | null }>();
   for (const sp of spaces) {
-    const xf = geo.placement(sp.args[5]);
+    const m3 = geo.placement3(sp.args[5]);
+    const xf = planOf(m3);
     const shape = geo.footprint(sp.args[6]);
     if (!shape || shape.points.length < 3) continue;
-    spaceGeo.set(sp.id, { xf, local: shape.points, world: shape.points.map((q) => apply(xf, q)), depth: shape.depth });
+    spaceGeo.set(sp.id, { xf, m3, local: shape.points, world: shape.points.map((q) => apply(xf, q)), depth: shape.depth });
   }
+
+  // ---- obstructions near the ceiling: beams, columns, ducts, cable trays, lights ----
+  const obstructionsBySpace = new Map<number, Obstruction[]>();
+  const kindOf = (e: Entity): Obstruction["kind"] | null => {
+    const label = `${str(e.args[2]) ?? ""} ${str(e.args[4]) ?? ""}`;
+    if (e.type === "IFCBEAM" || e.type === "IFCMEMBER") return "beam";
+    if (e.type === "IFCCOLUMN") return "column";
+    if (e.type === "IFCDUCTSEGMENT" || e.type === "IFCDUCTFITTING") return "duct";
+    if (e.type === "IFCCABLECARRIERSEGMENT") return "cable-tray";
+    if (e.type === "IFCLIGHTFIXTURE") return "light";
+    if (e.type === "IFCFLOWSEGMENT" && /duct/i.test(label)) return "duct";
+    if (e.type === "IFCFLOWTERMINAL" && /light|lamp|luminaire/i.test(label)) return "light";
+    return null;
+  };
+  let obstructionCount = 0;
+  for (const e of entities.values()) {
+    const kind = kindOf(e);
+    if (!kind) continue;
+    const world = geo.bodyCorners(e);
+    if (world.length < 2) continue;
+    for (const [id, g] of spaceGeo) {
+      const inv = invert3(g.m3);
+      const local = world.map((v) => apply3(inv, v));
+      const hull = convexHull(local.map(([x, y]) => ({ x_ft: x, y_ft: y })));
+      if (hull.length < 3 && kind !== "column") continue;
+      const c = { x_ft: hull.reduce((t, q) => t + q.x_ft, 0) / hull.length, y_ft: hull.reduce((t, q) => t + q.y_ft, 0) / hull.length };
+      if (!pointInPolygon(c, g.local)) continue;
+      const bottom = Math.min(...local.map((v) => v[2]));
+      obstructionsBySpace.set(id, [
+        ...(obstructionsBySpace.get(id) ?? []),
+        { kind, name: str(e.args[2]), outline: hull.map((q) => ({ x_ft: round(q.x_ft * lengthToFt, 2), y_ft: round(q.y_ft * lengthToFt, 2) })), bottom_ft: round(bottom * lengthToFt, 1) },
+      ]);
+      obstructionCount++;
+      break;
+    }
+  }
+
+  // ---- roof pitch, applied to spaces on the top storey that has spaces ----
+  // Plane angles are in the project's angle unit: radians unless a degree conversion unit is declared.
+  const degrees = all("IFCCONVERSIONBASEDUNIT").some((u) => u.args[1] === "PLANEANGLEUNIT" && /deg/i.test(str(u.args[2]) ?? ""));
+  let pitch: number | null = null;
+  for (const r of [...all("IFCROOF"), ...all("IFCSLAB")]) {
+    const a = num(prop(r.id, "PitchAngle", "Slope"));
+    if (a !== null) pitch = Math.max(pitch ?? 0, Math.abs(degrees ? a : (a * 180) / Math.PI));
+  }
+  const storeyOfSpace = new Map<number, number>();
+  for (const rel of all("IFCRELAGGREGATES")) {
+    const parent = get(rel.args[4]);
+    if (parent?.type !== "IFCBUILDINGSTOREY") continue;
+    for (const c of (rel.args[5] as unknown[]) ?? []) if (isRef(c)) storeyOfSpace.set(c.ref, parent.id);
+  }
+  const storeyElevation = (id: number | undefined) => (id === undefined ? null : num(get({ ref: id })?.args[9]));
+  const topSpaceStorey = Math.max(...[...storeyOfSpace.values()].map((id) => storeyElevation(id) ?? -Infinity));
 
   // ---- sprinklers: by containment, or by position inside a space outline ----
   const sprinklers = all("IFCFIRESUPPRESSIONTERMINAL", "IFCFIRESUPPRESSIONTERMINALTYPE").filter((e) => e.type === "IFCFIRESUPPRESSIONTERMINAL");
@@ -197,7 +251,13 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     const name = [str(sp.args[2]), str(sp.args[7])].filter(Boolean).join(" — ") || `Space #${sp.id}`;
     const area: Area = emptyArea(`space-${sp.id}`, name);
     const g = spaceGeo.get(sp.id);
-    if (g) area.footprint = g.local.map((q) => ({ x_ft: round(q.x_ft * lengthToFt, 1), y_ft: round(q.y_ft * lengthToFt, 1) }));
+    if (g) {
+      area.footprint = g.local.map((q) => ({ x_ft: round(q.x_ft * lengthToFt, 1), y_ft: round(q.y_ft * lengthToFt, 1) }));
+      area.plan = { x_ft: round(g.m3.t[0] * lengthToFt, 1), y_ft: round(g.m3.t[1] * lengthToFt, 1), rotation_deg: round((Math.atan2(g.xf.b, g.xf.a) * 180) / Math.PI, 1) };
+    }
+    const obstructions = obstructionsBySpace.get(sp.id);
+    if (obstructions?.length) area.obstructions = obstructions;
+    if (pitch !== null && (storeyOfSpace.size === 0 || storeyElevation(storeyOfSpace.get(sp.id)) === topSpaceStorey)) area.ceilingSlope_deg = round(pitch, 1);
     const floorArea = num(prop(sp.id, "NetFloorArea", "GrossFloorArea", "Area"));
     if (floorArea !== null) area.floorArea_ft2 = round(floorArea * areaToFt2);
     else if (area.footprint) area.floorArea_ft2 = round(Math.abs(polygonArea(area.footprint)));
@@ -220,6 +280,11 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     model.areas.push(area);
   }
   if (spaceGeo.size) notes.push(`Read the plan outline of ${spaceGeo.size} of ${spaces.length} spaces from their geometry.`);
+  if (obstructionCount) notes.push(`Found ${obstructionCount} beams, columns, ducts or lights in the spaces; sprinkler layouts keep clear of them.`);
+  if (pitch !== null) {
+    model.construction.roof.pitch_deg = round(pitch, 1);
+    notes.push(`Roof pitch ${round(pitch, 1)}°, applied to the top-floor spaces.`);
+  }
   if (located) notes.push(`Located ${located} sprinkler terminals in their spaces; sprinkler layouts keep them and fill the gaps.`);
   if (!spaces.length) notes.push("No IfcSpace entities found; add the building's areas manually.");
   if (sprinklers.length) notes.push(`Counted ${sprinklers.length} sprinkler terminals; coverage per sprinkler estimated from space area ÷ count.`);
@@ -501,6 +566,38 @@ const round = (n: number, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
 
 // ---------------------------------------------------------------- geometry
 
+type V3 = [number, number, number];
+/** 3D rigid (or scaled) transform: world = r · local + t. */
+type M3 = { r: number[][]; t: number[] };
+const M3_IDENTITY: M3 = { r: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [0, 0, 0] };
+const norm = (v: V3): V3 => {
+  const l = Math.hypot(...v) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** Frame from a Z axis and an X reference direction (made orthogonal), at an origin. */
+function frame(zAxis: V3, xRef: V3, t: V3): M3 {
+  const z = norm(zAxis);
+  const d = xRef[0] * z[0] + xRef[1] * z[1] + xRef[2] * z[2];
+  let x: V3 = [xRef[0] - d * z[0], xRef[1] - d * z[1], xRef[2] - d * z[2]];
+  if (Math.hypot(...x) < 1e-9) x = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  x = norm(x);
+  const y = cross(z, x);
+  return { r: [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]], t: [...t] };
+}
+function mul(a: M3, b: M3): M3 {
+  const r = a.r.map((row) => [0, 1, 2].map((j) => row[0] * b.r[0][j] + row[1] * b.r[1][j] + row[2] * b.r[2][j]));
+  return { r, t: apply3(a, b.t as V3) };
+}
+const apply3 = (m: M3, v: V3): V3 => [0, 1, 2].map((i) => m.r[i][0] * v[0] + m.r[i][1] * v[1] + m.r[i][2] * v[2] + m.t[i]) as V3;
+/** Inverse of a rigid transform (rotation part orthonormal). */
+const invert3 = (m: M3): M3 => {
+  const rt = [0, 1, 2].map((i) => [0, 1, 2].map((j) => m.r[j][i]));
+  const t = [0, 1, 2].map((i) => -(rt[i][0] * m.t[0] + rt[i][1] * m.t[1] + rt[i][2] * m.t[2]));
+  return { r: rt, t };
+};
+const planOf = (m: M3): Xf => ({ a: m.r[0][0], b: m.r[1][0], c: m.r[0][1], d: m.r[1][1], tx: m.t[0], ty: m.t[1] });
+
 /** 2D affine transform in file length units: x' = a·x + c·y + tx, y' = b·x + d·y + ty. */
 type Xf = { a: number; b: number; c: number; d: number; tx: number; ty: number };
 const IDENTITY: Xf = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
@@ -545,16 +642,31 @@ function makeGeometry(get: (r: unknown) => Entity | undefined) {
     dy /= len;
     return { a: dx, b: dy, c: -dy, d: dx, tx: x ?? 0, ty: y ?? 0 };
   };
-  const cache = new Map<number, Xf>();
-  const placement = (r: unknown, depth = 0): Xf => {
+  const cache = new Map<number, M3>();
+  const vec = (r: unknown, fallback: V3): V3 => {
     const e = get(r);
-    if (!e || e.type !== "IFCLOCALPLACEMENT" || depth > 50) return IDENTITY;
+    if (!e || !Array.isArray(e.args[0])) return fallback;
+    const v = (e.args[0] as unknown[]).map((x) => num(x) ?? 0);
+    return [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0];
+  };
+  const axis3 = (r: unknown): M3 => {
+    const e = get(r);
+    if (!e) return M3_IDENTITY;
+    const [x, y, z] = coords(e.args[0]);
+    if (e.type === "IFCAXIS2PLACEMENT2D") return frame([0, 0, 1], vec(e.args[1], [1, 0, 0]), [x ?? 0, y ?? 0, 0]);
+    return frame(vec(e.args[1], [0, 0, 1]), vec(e.args[2], [1, 0, 0]), [x ?? 0, y ?? 0, z ?? 0]);
+  };
+  /** World transform of an IfcLocalPlacement chain. */
+  const placement3 = (r: unknown, depth = 0): M3 => {
+    const e = get(r);
+    if (!e || e.type !== "IFCLOCALPLACEMENT" || depth > 50) return M3_IDENTITY;
     const hit = cache.get(e.id);
     if (hit) return hit;
-    const xf = compose(placement(e.args[0], depth + 1), axis(e.args[1]));
-    cache.set(e.id, xf);
-    return xf;
+    const m = mul(placement3(e.args[0], depth + 1), axis3(e.args[1]));
+    cache.set(e.id, m);
+    return m;
   };
+  const placement = (r: unknown): Xf => planOf(placement3(r));
   const curve = (r: unknown): Pt[] | null => {
     const e = get(r);
     if (!e) return null;
@@ -600,6 +712,76 @@ function makeGeometry(get: (r: unknown) => Entity | undefined) {
     }
     return null;
   };
+  /** Outline of a profile in its own plane (parametric profiles reduced to their bounding rectangle). */
+  const profileOutline = (r: unknown): Pt[] | null => {
+    const e = get(r);
+    if (!e) return null;
+    const exact = profile(r);
+    if (exact) return exact;
+    const dims: Record<string, [number, number]> = {
+      IFCCIRCLEPROFILEDEF: [3, 3],
+      IFCCIRCLEHOLLOWPROFILEDEF: [3, 3],
+      IFCISHAPEPROFILEDEF: [3, 4],
+      IFCLSHAPEPROFILEDEF: [4, 3],
+      IFCUSHAPEPROFILEDEF: [4, 3],
+      IFCTSHAPEPROFILEDEF: [4, 3],
+      IFCCSHAPEPROFILEDEF: [4, 3],
+      IFCZSHAPEPROFILEDEF: [4, 3],
+      IFCRECTANGLEHOLLOWPROFILEDEF: [3, 4],
+      IFCROUNDEDRECTANGLEPROFILEDEF: [3, 4],
+    };
+    const d = dims[e.type];
+    if (!d) return null;
+    const round_ = e.type.startsWith("IFCCIRCLE");
+    const w = (num(e.args[d[0]]) ?? 0) * (round_ ? 2 : 1);
+    const h = (num(e.args[d[1]]) ?? 0) * (round_ ? 2 : 1);
+    const xf = axis(e.args[2]);
+    return [
+      [-w / 2, -h / 2],
+      [w / 2, -h / 2],
+      [w / 2, h / 2],
+      [-w / 2, h / 2],
+    ].map(([x, y]) => apply(xf, { x_ft: x, y_ft: y }));
+  };
+  /** Corner points (in the product's local frame) of the solids in a representation item. */
+  const solidCorners = (r: unknown, depth = 0): V3[] => {
+    const e = get(r);
+    if (!e || depth > 10) return [];
+    if (e.type === "IFCEXTRUDEDAREASOLID") {
+      const pts = profileOutline(e.args[0]);
+      const len = num(e.args[3]) ?? 0;
+      if (!pts) return [];
+      const dir = norm(vec(e.args[2], [0, 0, 1]));
+      const pos = axis3(e.args[1]);
+      return pts.flatMap((p) => [
+        [p.x_ft, p.y_ft, 0],
+        [p.x_ft + dir[0] * len, p.y_ft + dir[1] * len, dir[2] * len],
+      ]).map((v) => apply3(pos, v as V3));
+    }
+    if (e.type === "IFCBOOLEANCLIPPINGRESULT" || e.type === "IFCBOOLEANRESULT") return solidCorners(e.args[1], depth + 1);
+    if (e.type === "IFCMAPPEDITEM") {
+      const map = get(e.args[0]);
+      const target = get(e.args[1]);
+      const rep = get(map?.args[1]);
+      const m = mul(target ? operator(target) : M3_IDENTITY, axis3(map?.args[0]));
+      return ((rep?.args[3] as unknown[]) ?? []).flatMap((it) => solidCorners(it, depth + 1)).map((v) => apply3(m, v));
+    }
+    return [];
+  };
+  const operator = (e: Entity): M3 => {
+    const scale = num(e.args[3]) ?? 1;
+    const z = vec(e.args[4], [0, 0, 1]);
+    const m = frame(z, vec(e.args[0], [1, 0, 0]), coords(e.args[2]) as V3);
+    return { r: m.r.map((row) => row.map((x) => x * scale)), t: m.t };
+  };
+  /** World-space corner points of a product's body. */
+  const bodyCorners = (product: Entity): V3[] => {
+    const shape = get(product.args[6]);
+    const m = placement3(product.args[5]);
+    const out: V3[] = [];
+    for (const rep of (shape?.args[2] as unknown[]) ?? []) for (const it of (get(rep)?.args[3] as unknown[]) ?? []) out.push(...solidCorners(it));
+    return out.map((v) => apply3(m, v));
+  };
   const footprint = (r: unknown): { points: Pt[]; depth: number | null } | null => {
     const shape = get(r);
     if (!shape) return null;
@@ -617,5 +799,5 @@ function makeGeometry(get: (r: unknown) => Entity | undefined) {
     if (pts.length > 1 && Math.hypot(pts[0].x_ft - pts.at(-1)!.x_ft, pts[0].y_ft - pts.at(-1)!.y_ft) < 1e-6) pts.pop();
     return found;
   };
-  return { placement, footprint };
+  return { placement, placement3, footprint, bodyCorners };
 }

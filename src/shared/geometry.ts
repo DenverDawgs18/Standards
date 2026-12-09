@@ -106,3 +106,52 @@ export const rectangle = (w: number, l: number): Pt[] => [
 ];
 
 const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1);
+
+/** Convex hull (Andrew's monotone chain), counter-clockwise. */
+export function convexHull(points: Pt[]): Pt[] {
+  const p = [...points].sort((a, b) => a.x_ft - b.x_ft || a.y_ft - b.y_ft);
+  if (p.length < 3) return p;
+  const crossZ = (o: Pt, a: Pt, b: Pt) => (a.x_ft - o.x_ft) * (b.y_ft - o.y_ft) - (a.y_ft - o.y_ft) * (b.x_ft - o.x_ft);
+  const lower: Pt[] = [];
+  for (const q of p) {
+    while (lower.length >= 2 && crossZ(lower[lower.length - 2], lower[lower.length - 1], q) <= 1e-9) lower.pop();
+    lower.push(q);
+  }
+  const upper: Pt[] = [];
+  for (const q of [...p].reverse()) {
+    while (upper.length >= 2 && crossZ(upper[upper.length - 2], upper[upper.length - 1], q) <= 1e-9) upper.pop();
+    upper.push(q);
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+/** Distance from a point to a polygon's boundary, 0 when inside. */
+export function distanceToPolygon(q: Pt, poly: Pt[]): number {
+  if (poly.length >= 3 && pointInPolygon(q, poly)) return 0;
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const dx = b.x_ft - a.x_ft;
+    const dy = b.y_ft - a.y_ft;
+    const len2 = dx * dx + dy * dy || 1e-12;
+    const t = Math.max(0, Math.min(1, ((q.x_ft - a.x_ft) * dx + (q.y_ft - a.y_ft) * dy) / len2));
+    best = Math.min(best, Math.hypot(q.x_ft - (a.x_ft + t * dx), q.y_ft - (a.y_ft + t * dy)));
+  }
+  return best;
+}
+
+/** Width (smallest extent) and length of a polygon, measured along its longest edge. */
+export function extents(poly: Pt[]): { width: number; length: number; angle: number } {
+  let best = { width: Infinity, length: 0, angle: 0 };
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const ang = Math.atan2(b.y_ft - a.y_ft, b.x_ft - a.x_ft);
+    const r = poly.map((q) => rotate(q, -ang));
+    const bb = bbox(r);
+    const w = Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0);
+    if (w < best.width) best = { width: w, length: Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0), angle: bb.x1 - bb.x0 >= bb.y1 - bb.y0 ? ang : ang + Math.PI / 2 };
+  }
+  return best;
+}

@@ -161,14 +161,15 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
   }
   s.push(set("systemType", system), set("sprinklerType", type));
   const limits = spacingLimits(type, hazard, a.ceilingHeight_ft);
-  const layout = layoutSprinklers(a, limits);
+  const kFactor = s.find((c) => c.path === "kFactor")?.to as number | undefined;
+  const layout = layoutSprinklers(a, limits, { sprinklerType: type, kFactor });
   if (layout) {
     s.push(
       set("maxSpacing_ft", Math.max(layout.spacingX_ft, layout.spacingY_ft)),
       set("minSpacing_ft", layout.minDistance_ft),
       set("maxCoveragePerSprinkler_ft2", layout.coverage_ft2),
     );
-    changes.push(set(ap(i, "proposedSprinklers"), layout.positions));
+    changes.push(set(ap(i, "proposedSprinklers"), layout.positions), set(ap(i, "proposedPipes"), layout.pipes));
     notes.push(...layoutNotes(layout));
   } else {
     s.push(set("maxSpacing_ft", limits.maxSpacing_ft), set("maxCoveragePerSprinkler_ft2", limits.maxCoverage_ft2));
@@ -203,7 +204,7 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     if (!area?.sprinkler?.sprinklerType || !area.hazardCategory) return null;
     const limits = spacingLimits(area.sprinkler.sprinklerType, area.hazardCategory, area.ceilingHeight_ft);
     // The existing sprinklers are what fails here, so lay the room out from scratch.
-    const layout = layoutSprinklers({ ...area, existingSprinklers: null }, limits);
+    const layout = layoutSprinklers({ ...area, existingSprinklers: null }, limits, { sprinklerType: area.sprinkler.sprinklerType, kFactor: area.sprinkler.kFactor });
     if (!layout)
       return { action: "Reduce spacing to the DS 2-0 limits.", changes: [set(ap(i, "sprinkler.maxSpacing_ft"), limits.maxSpacing_ft), set(ap(i, "sprinkler.maxCoveragePerSprinkler_ft2"), limits.maxCoverage_ft2)], notes: ["Floor area unknown: no layout drawn."] };
     return {
@@ -213,6 +214,7 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
         set(ap(i, "sprinkler.minSpacing_ft"), layout.minDistance_ft),
         set(ap(i, "sprinkler.maxCoveragePerSprinkler_ft2"), layout.coverage_ft2),
         set(ap(i, "proposedSprinklers"), layout.positions),
+        set(ap(i, "proposedPipes"), layout.pipes),
       ],
       layout: { ...layout, areaName: area.name },
       notes: [
@@ -431,6 +433,12 @@ export function layoutNotes(l: SprinklerLayout): string[] {
   if (l.snapped) out.push("Grid lines fall on the room's corners, with even spacing within each part of the room, so every sprinkler sits on a regular branch line.");
   if (l.rotation_deg) out.push(`Grid turned ${l.rotation_deg}° to run parallel to the longest wall.`);
   if (l.adjusted) out.push(`${l.adjusted} sprinkler${l.adjusted === 1 ? "" : "s"} moved off the grid to sit inside the room's irregular edges.`);
+  if (l.slope_deg) out.push(`Ceiling slopes ${l.slope_deg}°: spacing and coverage are measured along the slope.`);
+  if (l.moved) out.push(`${l.moved} sprinkler${l.moved === 1 ? "" : "s"} shifted to keep clear of beams, columns, ducts or lights (DS 2-0 obstruction distances).`);
+  if (l.conflicts.length) out.push(`Could not keep clear of: ${l.conflicts.join(", ")}. A designer should resolve these, e.g. with an extra sprinkler or a sidewall head.`);
+  const below = l.positions.filter((p) => p.below).length;
+  if (below) out.push(`${below} sprinkler${below === 1 ? "" : "s"} added under ${l.wideObstructions.join(", ")}, which ${l.wideObstructions.length === 1 ? "is" : "are"} wider than 4 ft.`);
+  if (l.pipes.length) out.push(`Piping proposed: ${l.pipes.filter((p) => p.kind === "branch").length} branch-line runs on one cross main (sizes indicative; the hydraulic calculation governs).`);
   if (l.existing.length) out.push(`The ${l.existing.length} existing sprinklers are kept; grid cells they already cover get no new sprinkler. Check the spacing between old and new heads on site.`);
   return out;
 }
