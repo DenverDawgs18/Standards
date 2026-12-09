@@ -128,6 +128,11 @@ export function convexHull(points: Pt[]): Pt[] {
 /** Distance from a point to a polygon's boundary, 0 when inside. */
 export function distanceToPolygon(q: Pt, poly: Pt[]): number {
   if (poly.length >= 3 && pointInPolygon(q, poly)) return 0;
+  return distanceToBoundary(q, poly);
+}
+
+/** Distance from a point to a polygon's edges, inside or out. */
+export function distanceToBoundary(q: Pt, poly: Pt[]): number {
   let best = Infinity;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
@@ -154,4 +159,64 @@ export function extents(poly: Pt[]): { width: number; length: number; angle: num
     if (w < best.width) best = { width: w, length: Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0), angle: bb.x1 - bb.x0 >= bb.y1 - bb.y0 ? ang : ang + Math.PI / 2 };
   }
   return best;
+}
+
+/**
+ * Sprinkler-to-wall and sprinkler-to-corner distances for a room outline (DS 2-0
+ * Fig. 2.5.2.3.2): per wall, the perpendicular distance to the nearest row of
+ * sprinklers whose foot falls on that wall; per convex corner, the distance to
+ * the nearest sprinkler, against 75% of Smax (corners up to 90°) or 71% (wider).
+ */
+export function wallDistances(outline: Pt[], pts: Pt[], smax: number, f = { min_ft: 4 / 12, maxFraction: 0.5, cornerFraction: 0.75, obtuseCornerFraction: 0.71 }) {
+  const n = outline.length;
+  const ccw = polygonArea(outline) >= 0 ? 1 : -1;
+  const tol = 0.05;
+  let closest = Infinity;
+  let tooClose = 0;
+  for (const p of pts) {
+    const d = distanceToBoundary(p, outline);
+    closest = Math.min(closest, d);
+    if (d < f.min_ft - 1e-6) tooClose++;
+  }
+  let farthestRow = 0;
+  let farRows = 0;
+  for (let i = 0; i < n; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % n];
+    const dx = b.x_ft - a.x_ft;
+    const dy = b.y_ft - a.y_ft;
+    const len = Math.hypot(dx, dy);
+    if (len < smax / 2) continue; // short jogs: the corner check covers them
+    let best = Infinity;
+    for (const p of pts) {
+      const t = ((p.x_ft - a.x_ft) * dx + (p.y_ft - a.y_ft) * dy) / (len * len);
+      if (t < 0 || t > 1) continue;
+      // Inside the room relative to this wall (left of the edge for a counter-clockwise outline).
+      const side = (ccw * (dx * (p.y_ft - a.y_ft) - dy * (p.x_ft - a.x_ft))) / len;
+      if (side <= 0) continue;
+      best = Math.min(best, side);
+    }
+    if (!Number.isFinite(best)) continue;
+    farthestRow = Math.max(farthestRow, best);
+    if (best > f.maxFraction * smax + tol) farRows++;
+  }
+  let farthestCorner = 0;
+  let farCorners = 0;
+  for (let i = 0; i < n; i++) {
+    const prev = outline[(i - 1 + n) % n];
+    const v = outline[i];
+    const next = outline[(i + 1) % n];
+    const ax = prev.x_ft - v.x_ft;
+    const ay = prev.y_ft - v.y_ft;
+    const bx = next.x_ft - v.x_ft;
+    const by = next.y_ft - v.y_ft;
+    const cross = ccw * (bx * ay - by * ax);
+    if (cross <= 1e-9) continue; // reflex (inside) corner or straight
+    const angle = (Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by))))) * 180) / Math.PI;
+    const d = Math.min(...pts.map((p) => Math.hypot(p.x_ft - v.x_ft, p.y_ft - v.y_ft)));
+    farthestCorner = Math.max(farthestCorner, d);
+    const lim = (angle <= 90.5 ? f.cornerFraction : f.obtuseCornerFraction) * smax;
+    if (d >= lim + tol) farCorners++;
+  }
+  return { closest: Number.isFinite(closest) ? closest : 0, tooClose, farthestRow, farRows, farthestCorner, farCorners };
 }

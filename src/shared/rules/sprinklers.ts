@@ -2,14 +2,19 @@ import {
   MIN_HAZARD_BY_OCCUPANCY,
   nonstorageDesign,
   sprinklerSpacing,
-  STORAGE,
+  WALL_DISTANCE,
 } from "../criteria";
+import { wallDistances } from "../geometry";
+import { storageCategory } from "../storage-tables";
 import type { Area } from "../model";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
 
-const isStorageArea = (a: Area) =>
-  !!a.storage && a.storage.arrangement !== null && a.storage.arrangement !== "none" && (a.storage.height_ft ?? 0) > STORAGE.nonstorageMaxHeight_ft;
+/** Storage protected by storage tables (DS 8-9, or DS 3-26 Table 3 for low-piled), not by hazard-category density. */
+const isStorageArea = (a: Area) => {
+  const c = storageCategory(a);
+  return c === "low-piled" || (c === "ds8-9" && a.storage?.height_ft != null);
+};
 
 const HC_RANK = { "HC-1": 1, "HC-2": 2, "HC-3": 3 } as const;
 
@@ -83,7 +88,7 @@ export const sprinklerRules: Rule[] = [
             a.name,
           );
           if (n) return n;
-          const crit = nonstorageDesign(a.hazardCategory!, a.ceilingHeight_ft, s!.systemType);
+          const crit = nonstorageDesign(a.hazardCategory!, a.ceilingHeight_ft, s!.systemType, s);
           const actual = `${s!.designDensity_gpm_ft2} gpm/ft² over ${fmt(s!.designArea_ft2!)} ft²`;
           if (!crit)
             return {
@@ -95,7 +100,7 @@ export const sprinklerRules: Rule[] = [
               recommendation: "Use a wet system; for ceilings above 100 ft consult FM.",
             };
           const reqArea = crit.area_ft2;
-          const required = `${crit.density_gpm_ft2} gpm/ft² over ${fmt(reqArea)} ft² (DS 3-26 Table 2, ${s!.systemType}, ${a.ceilingHeight_ft} ft ceiling)`;
+          const required = `${crit.density_gpm_ft2} gpm/ft² over ${fmt(reqArea)} ft² (DS 3-26 ${crit.basis ?? `Table 2, ${s!.systemType}, ${a.ceilingHeight_ft} ft ceiling`})${crit.minSprinklers ? `, at least ${crit.minSprinklers} sprinklers` : ""}`;
           const lowDensity = s!.designDensity_gpm_ft2! + 1e-9 < crit.density_gpm_ft2;
           const smallArea = s!.designArea_ft2! < reqArea;
           if (!lowDensity && !smallArea) return { status: "pass", location: a.name, message: "Design density and area meet the criteria.", required, actual };
@@ -149,6 +154,90 @@ export const sprinklerRules: Rule[] = [
             actual,
             recommendation: "Re-lay out the sprinklers to the DS 2-0 spacing and coverage limits for this sprinkler type.",
           };
+        });
+    },
+  },
+  {
+    id: "sprinkler-wall-distance",
+    title: "Sprinkler distance from walls and corners",
+    dataSheet: "2-0",
+    category: "Sprinkler protection",
+    severity: "medium",
+    run(m) {
+      return m.areas
+        .filter((a) => a.sprinklered && a.sprinkler?.sprinklerType && (a.existingSprinklers?.length || a.proposedSprinklers?.length))
+        .flatMap((a): Result[] => {
+          const s = a.sprinkler!;
+          const existing = !!a.existingSprinklers?.length;
+          // Existing and proposed heads together make up the layout.
+          const pts = [...(a.existingSprinklers ?? []), ...(a.proposedSprinklers ?? [])];
+          const outline =
+            a.footprint && a.footprint.length >= 3
+              ? a.footprint
+              : !existing && a.width_ft && a.length_ft
+                ? [{ x_ft: 0, y_ft: 0 }, { x_ft: a.width_ft, y_ft: 0 }, { x_ft: a.width_ft, y_ft: a.length_ft }, { x_ft: 0, y_ft: a.length_ft }]
+                : null;
+          if (!outline) return [];
+          if (s.sprinklerType === "standard-spray" && !a.hazardCategory) return [needs({ hazardCategory: null }, a.name)!];
+          const smax = sprinklerSpacing(s.sprinklerType!, a.hazardCategory ?? "HC-2", a.ceilingHeight_ft).maxSpacing_ft;
+          const w = wallDistances(outline, pts, smax);
+          const required = `${Math.round(WALL_DISTANCE.min_ft * 12)} in < distance to wall ≤ ${fmt(WALL_DISTANCE.maxFraction * smax)} ft; to a corner < ${fmt(WALL_DISTANCE.cornerFraction * smax)} ft (DS 2-0, Smax ${smax} ft)`;
+          const actual = `closest ${fmt(w.closest)} ft; farthest row ${fmt(w.farthestRow)} ft; farthest corner ${fmt(w.farthestCorner)} ft`;
+          const problems = [
+            w.tooClose && `${w.tooClose} sprinkler${w.tooClose > 1 ? "s are" : " is"} within 4 in of a wall`,
+            w.farRows && `${w.farRows} wall${w.farRows > 1 ? "s have" : " has"} its nearest sprinklers more than half the maximum spacing away`,
+            w.farCorners && `${w.farCorners} corner${w.farCorners > 1 ? "s are" : " is"} too far from the nearest sprinkler`,
+          ].filter(Boolean) as string[];
+          if (!problems.length) return [{ status: "pass", location: a.name, message: "Sprinklers are within the wall and corner distances.", required, actual }];
+          return [
+            {
+              status: "fail",
+              location: a.name,
+              message: `${problems.join("; ").replace(/^./, (c) => c.toUpperCase())}.`,
+              required,
+              actual,
+              recommendation: "Move the sprinklers along the affected walls, or add a row, to bring them within the DS 2-0 distances.",
+            },
+          ];
+        });
+    },
+  },
+  {
+    id: "nonstorage-sprinkler-selection",
+    title: "Sprinkler response, coverage and rating suit the system",
+    dataSheet: "3-26",
+    category: "Sprinkler protection",
+    severity: "medium",
+    run(m) {
+      return m.areas
+        .filter((a) => a.sprinklered && a.sprinkler && !isStorageArea(a) && a.sprinkler.sprinklerType !== "esfr")
+        .flatMap((a): Result[] => {
+          const s = a.sprinkler!;
+          const dry = s.systemType === "dry" || s.systemType === "preaction";
+          const high = (a.ceilingHeight_ft ?? 0) > 60;
+          if (!high && !dry) return [];
+          const n = needs(
+            { "sprinkler.response": s.response, ...(dry ? { "sprinkler.coverage": s.coverage } : {}) },
+            a.name,
+          );
+          if (n) return [n];
+          const problems: string[] = [];
+          if (high && s.response === "standard") problems.push("standard-response sprinklers are not used above 60 ft (2.3.1.6)");
+          if (dry && s.coverage === "extended") problems.push("dry systems use standard-coverage sprinklers (2.3.1.6.1)");
+          if (dry && s.response === "quick" && a.hazardCategory === "HC-3") problems.push("quick-response sprinklers on dry systems are only for HC-1 and HC-2 (2.3.1.6.1)");
+          const actual = `${s.response} response${dry ? `, ${s.coverage} coverage, ${s.systemType}` : ""}${high ? `, ${a.ceilingHeight_ft} ft ceiling` : ""}`;
+          const required = [high && "Quick response above 60 ft", dry && "Dry: standard coverage; standard response (quick allowed for HC-1/HC-2)"].filter(Boolean).join("; ");
+          if (!problems.length) return [{ status: "pass", location: a.name, message: "Sprinkler selection suits the system and ceiling.", required, actual }];
+          return [
+            {
+              status: "fail",
+              location: a.name,
+              message: problems.join("; ").replace(/^./, (c) => c.toUpperCase()) + ".",
+              required,
+              actual,
+              recommendation: "Change the sprinklers to the type DS 3-26 calls for.",
+            },
+          ];
         });
     },
   },

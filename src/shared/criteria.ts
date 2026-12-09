@@ -112,7 +112,32 @@ const TABLE_3_26: Record<"HC-1" | "HC-2" | "HC-3", { upTo_ft: number; wet: [numb
  * no design (dry systems over 60 ft, ceilings over 100 ft). An unknown ceiling
  * height uses the up-to-30-ft column.
  */
-export function nonstorageDesign(hazard: "HC-1" | "HC-2" | "HC-3", ceiling_ft: number | null, system: "wet" | "dry" | "preaction" | null) {
+/**
+ * DS 3-26 Table 2 note 2: for HC-2 and HC-3 with ceilings up to 30 ft, wet
+ * systems with K11.2EC or K14.0EC upright 160°F sprinklers may use a reduced design.
+ */
+export const EC_REDUCTION = {
+  "11.2": { density_gpm_ft2: 0.3, area_ft2: 1500, minSprinklers: 6 },
+  "14": { density_gpm_ft2: 0.3, area_ft2: 1000, minSprinklers: 4 },
+} as const;
+
+type EcSprinkler = { kFactor?: number | null; coverage?: string | null; orientation?: string | null };
+
+export function nonstorageDesign(
+  hazard: "HC-1" | "HC-2" | "HC-3",
+  ceiling_ft: number | null,
+  system: "wet" | "dry" | "preaction" | null,
+  sprinkler?: EcSprinkler | null,
+): { density_gpm_ft2: number; area_ft2: number; minSprinklers?: number; basis?: string } | null {
+  if (sprinkler && hazard !== "HC-1" && (ceiling_ft ?? 0) <= 30 && (system ?? "wet") === "wet" && sprinkler.coverage === "extended" && sprinkler.orientation === "upright") {
+    const k = sprinkler.kFactor;
+    const r = k != null && Math.abs(k - 11.2) < 0.05 ? EC_REDUCTION["11.2"] : k != null && Math.abs(k - 14) < 0.05 ? EC_REDUCTION["14"] : null;
+    if (r) return { ...r, basis: `Table 2 note 2 (K${k}EC upright)` };
+  }
+  return nonstorageTableDesign(hazard, ceiling_ft, system);
+}
+
+function nonstorageTableDesign(hazard: "HC-1" | "HC-2" | "HC-3", ceiling_ft: number | null, system: "wet" | "dry" | "preaction" | null) {
   const row = TABLE_3_26[hazard].find((r) => (ceiling_ft ?? 0) <= r.upTo_ft);
   const d = row ? (system && system !== "wet" ? row.dry : row.wet) : null;
   return d ? { density_gpm_ft2: d[0], area_ft2: d[1] } : null;
@@ -155,12 +180,46 @@ export function sprinklerSpacing(type: "standard-spray" | "esfr" | "control-mode
   return { minSpacing_ft: row.min_ft, maxSpacing_ft: row.max_ft, maxCoverage_ft2: row.maxArea_ft2 };
 }
 
+/**
+ * DS 3-26 (April 2019) 2.3.2–2.3.4: incidental and low-piled storage.
+ * Class 1–3 up to 10 ft high and plastics up to 6 ft high stay under DS 3-26;
+ * higher storage goes to DS 8-9. DS 3-26 gives no limit for Class 4, so it is
+ * held to the plastics limit (6 ft).
+ */
+export const CLASS_1_3 = new Set(["class-1-2", "class-3", "class-1-3"]);
+export function lowPiledMaxHeight(commodity: string | null | undefined): number {
+  return commodity && CLASS_1_3.has(commodity) ? 10 : 6;
+}
+/** Largest storage footprint treated as incidental (2.3.2.1 / 2.3.2.2), or null when it can't be incidental. */
+export function incidentalMaxArea(commodity: string | null | undefined, hazard: string | null | undefined): number | null {
+  if (!commodity) return null;
+  if (CLASS_1_3.has(commodity)) return 200;
+  if (commodity !== "class-4" && (hazard === "HC-2" || hazard === "HC-3")) return 64;
+  return null;
+}
+
+/**
+ * Maximum water delivery time for dry-pipe and similar systems.
+ * DS 3-26 2.3.1.6.2: 60 s with the single most remote sprinkler, or 40 s with
+ * the most remote four. DS 8-9 2.3.2.5: 40 s (four sprinklers, or two under
+ * obstructed construction); 60 s only for a cut-off area with one sprinkler.
+ */
+export const DRY_DELIVERY_S = {
+  nonstorage: { "1-sprinkler": 60, "2-sprinklers": 40, "4-sprinklers": 40 },
+  storage: { "1-sprinkler": 60, "2-sprinklers": 40, "4-sprinklers": 40 },
+} as const;
+
+/**
+ * DS 2-0 Figs. 2.5.2.3.2 / 2.5.4.3.2: distance from walls 4 in < DW < 50% of
+ * the maximum spacing; from wall corners DC < 75% (corners up to 90°) or 71%
+ * (corners over 90°) of the maximum spacing.
+ */
+export const WALL_DISTANCE = { min_ft: 4 / 12, maxFraction: 0.5, cornerFraction: 0.75, obtuseCornerFraction: 0.71 };
+
 /** DS 8-9 (July 2021) storage limits. Ceiling-height limits come from the design tables (storage-tables.ts). */
 export const STORAGE = {
   /** 2.2.6: between the top of storage and the ceiling-level sprinkler deflectors. */
   minDeflectorClearance_ft: 3,
-  /** Storage above this height needs a DS 8-9 storage design rather than DS 3-26 nonstorage criteria. */
-  nonstorageMaxHeight_ft: 5,
 };
 
 /** DS 1-28: wind. */

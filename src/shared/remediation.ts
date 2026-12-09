@@ -13,7 +13,7 @@ import {
   type DataSheetId,
 } from "./criteria";
 import { evaluate, SEVERITY_ORDER } from "./engine";
-import { describeOption, maxTableCeiling, optionFlow, storageOptions } from "./storage-tables";
+import { describeOption, lowPiledOptions, maxTableCeiling, optionFlow, storageCategory, storageOptions } from "./storage-tables";
 import { layoutSprinklers, spacingLimits, type SprinklerLayout } from "./layout";
 import type { Area, BuildingModel, HazardCategory, Sprinkler } from "./model";
 import { fieldKind, fieldLabel, getPath, setPath, type FieldKind, type Path } from "./paths";
@@ -125,7 +125,8 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
   const a = m.areas[i];
   const notes: string[] = [];
   const changes: Omit<Change, "from">[] = [];
-  const storageHigh = !!a.storage && a.storage.arrangement !== "none" && a.storage.arrangement !== null && (a.storage.height_ft ?? 0) > STORAGE.nonstorageMaxHeight_ft;
+  const category = storageCategory(a);
+  const storageHigh = category === "ds8-9" && a.storage?.height_ft != null;
   const hazard: HazardCategory = opts.hazard ?? a.hazardCategory ?? (a.occupancy ? MIN_HAZARD_BY_OCCUPANCY[a.occupancy] : undefined) ?? "HC-2";
   if (!a.hazardCategory || opts.hazard) {
     changes.push(set(ap(i, "hazardCategory"), hazard));
@@ -141,14 +142,23 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
           // Least water first: sprinkler flow plus hose allowance; ties to fewer sprinklers.
           .sort((x, y) => optionFlow(x) + x.hose_gpm - (optionFlow(y) + y.hose_gpm) || x.sprinklers - y.sprinklers)
       : [];
+  const lowPiled = category === "low-piled" && a.ceilingHeight_ft !== null && !!a.storage?.commodity;
   let options = optionsFor(system);
-  if (!options.length && system !== "wet" && !opts.systemType && optionsFor("wet").length) {
+  if (lowPiled) {
+    // DS 3-26 Table 3: wet systems only; hose by hazard category, 60 min.
+    options = lowPiledOptions(a.storage!.commodity!, a.ceilingHeight_ft!).sort((x, y) => optionFlow(x) - optionFlow(y) || x.sprinklers - y.sprinklers);
+    if (options.length && system !== "wet") {
+      system = "wet";
+      notes.push("DS 3-26 Table 3 covers wet systems only, so a wet system is proposed.");
+    }
+  }
+  if (!lowPiled && !options.length && system !== "wet" && !opts.systemType && optionsFor("wet").length) {
     options = optionsFor("wet");
     system = "wet";
     notes.push("DS 8-9 has no ceiling-only dry-system design here, but a wet one exists: a wet system is proposed. The area must be kept above 40 °F (4 °C).");
   }
   if (storageHigh && !a.storage?.commodity) notes.push("Commodity assumed to be cartoned unexpanded plastic; confirm it, as the DS 8-9 design depends on it.");
-  if (storageHigh && options.length) {
+  if ((storageHigh || lowPiled) && options.length) {
     const o = options[0];
     type = o.response === "quick" && o.orientation === "pendent" && o.k >= 14 ? "esfr" : "control-mode-storage";
     s.push(
@@ -162,14 +172,17 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
       set("designArea_ft2", null),
     );
     const clearance = a.ceilingHeight_ft! - 1 - (a.storage!.height_ft ?? 0);
-    if (clearance < STORAGE.minDeflectorClearance_ft) {
+    if (lowPiled) s.push(set("deflectorToTopOfStorage_ft", round(clearance)));
+    else if (clearance < STORAGE.minDeflectorClearance_ft) {
       const newHeight = Math.floor(a.ceilingHeight_ft! - 1 - STORAGE.minDeflectorClearance_ft);
       changes.push(set(ap(i, "storage.height_ft"), newHeight));
       s.push(set("deflectorToTopOfStorage_ft", round(a.ceilingHeight_ft! - 1 - newHeight)));
       notes.push(`Storage limited to ${newHeight} ft to keep ${STORAGE.minDeflectorClearance_ft} ft below the deflectors (assumed 1 ft below the ceiling; DS 8-9 2.2.6).`);
     } else s.push(set("deflectorToTopOfStorage_ft", round(clearance)));
     notes.push(
-      `Design from DS 8-9: ${describeOption(o)}, with ${o.hose_gpm} gpm hose for ${o.duration_min} min.${o.maxWaterDelivery_s ? ` Water delivery within ${o.maxWaterDelivery_s} s; aisles at least ${o.minAisle_ft} ft.` : ""}`,
+      lowPiled
+        ? `Low-piled storage, DS 3-26 Table 3: ${describeOption(o)}; hose by hazard category, 60 min.${o.note ? ` ${o.note}` : ""}`
+        : `Design from DS 8-9: ${describeOption(o)}, with ${o.hose_gpm} gpm hose for ${o.duration_min} min.${o.maxWaterDelivery_s ? ` Water delivery within ${o.maxWaterDelivery_s} s; aisles at least ${o.minAisle_ft} ft.` : ""}`,
     );
     const alt = options.slice(1, 3).map(describeOption);
     if (alt.length) notes.push(`Other listed options: ${alt.join("; ")}.`);
@@ -295,6 +308,41 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   },
   "storage-design-basis": ({ m, i, area }) => {
     if (!area?.storage) return null;
+    return designSprinklers(m, i);
+  },
+  "low-piled-storage": ({ m, i, area }) => {
+    if (!area?.sprinkler) return null;
+    return designSprinklers(m, i);
+  },
+  "dry-water-delivery": ({ i, area, f }) => {
+    if (!area?.sprinkler || f.status === "warning") return null;
+    const limit = Number(/≤ (\d+) s/.exec(f.required ?? "")?.[1] ?? 40);
+    return {
+      action: `Bring the water delivery time down to ${limit} s or less.`,
+      changes: [set(ap(i, "sprinkler.waterDeliveryTime_s"), limit), set(ap(i, "sprinkler.waterDeliveryBasis"), area.sprinkler.waterDeliveryBasis ?? "4-sprinklers")],
+      notes: ["Options: an accelerator or quick-opening device, a smaller system (split it), or conversion to wet. Confirm with a full-flow trip test."],
+    };
+  },
+  "nonstorage-sprinkler-selection": ({ i, area }) => {
+    const s = area?.sprinkler;
+    if (!s) return null;
+    const changes: Partial["changes"] = [];
+    const notes: string[] = [];
+    const dry = s.systemType === "dry" || s.systemType === "preaction";
+    if ((area!.ceilingHeight_ft ?? 0) > 60 && s.response === "standard") changes.push(set(ap(i, "sprinkler.response"), "quick"));
+    if (dry && s.coverage === "extended") changes.push(set(ap(i, "sprinkler.coverage"), "standard"));
+    if (dry && s.response === "quick" && area!.hazardCategory === "HC-3") {
+      if ((area!.ceilingHeight_ft ?? 0) > 60) {
+        changes.push(set(ap(i, "sprinkler.systemType"), "wet"));
+        notes.push("Above 60 ft quick response is required, and HC-3 dry systems need standard response, so the system becomes wet.");
+      } else changes.push(set(ap(i, "sprinkler.response"), "standard"));
+    }
+    if (!changes.length) return null;
+    return { action: "Change the sprinkler selection to suit the system and ceiling height.", changes, notes };
+  },
+  "sprinkler-wall-distance": ({ m, i, area }) => {
+    // Existing sprinklers have to be moved on site; proposed ones can be re-laid out.
+    if (!area || area.existingSprinklers?.length) return null;
     return designSprinklers(m, i);
   },
   "hazard-category-plausible": ({ i, area }) => {
@@ -514,7 +562,7 @@ export function layoutNotes(l: SprinklerLayout): string[] {
 
 // --------------------------------------------- suggestions for unknowns
 
-const DESIGN_RULES = new Set(["sprinkler-spacing", "nonstorage-design-density", "temperature-rating", "storage-design-basis"]);
+const DESIGN_RULES = new Set(["sprinkler-spacing", "nonstorage-design-density", "temperature-rating", "storage-design-basis", "low-piled-storage"]);
 
 /**
  * A check that can't run because the design isn't in the model still gets a

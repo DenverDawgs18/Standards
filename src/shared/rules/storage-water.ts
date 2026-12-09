@@ -1,12 +1,11 @@
-import { FIRE_PUMP, NONSTORAGE_DEMAND, nonstorageDesign, SLOPE, STORAGE } from "../criteria";
+import { DRY_DELIVERY_S, FIRE_PUMP, incidentalMaxArea, NONSTORAGE_DEMAND, nonstorageDesign, SLOPE, STORAGE } from "../criteria";
 import { calculateBuilding, hoseAndDuration } from "../hydraulics";
 import type { Area, BuildingModel } from "../model";
-import { describeOption, maxTableCeiling, storageOptions, tableCommodity } from "../storage-tables";
+import { describeOption, lowPiledOptions, matchingOption, maxTableCeiling, storageCategory, storageOptions, tableCommodity } from "../storage-tables";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
 
-const storageAreas = (m: BuildingModel) =>
-  m.areas.filter((a) => a.storage && a.storage.arrangement && a.storage.arrangement !== "none" && (a.storage.height_ft ?? Infinity) > STORAGE.nonstorageMaxHeight_ft);
+const storageAreas = (m: BuildingModel) => m.areas.filter((a) => storageCategory(a) === "ds8-9");
 
 export const storageRules: Rule[] = [
   {
@@ -33,6 +32,117 @@ export const storageRules: Rule[] = [
               recommendation: "Redesign protection using the DS 8-9 tables for this commodity, arrangement and storage height.",
             };
           return checkStorageDesign(a);
+        });
+    },
+  },
+  {
+    id: "low-piled-storage",
+    title: "Low-piled storage protected per DS 3-26 Table 3",
+    dataSheet: "3-26",
+    category: "Storage",
+    severity: "high",
+    run(m) {
+      return m.areas
+        .filter((a) => a.sprinklered && storageCategory(a) === "low-piled")
+        .map((a): Result => {
+          const st = a.storage!;
+          const s = a.sprinkler;
+          const n = needs(
+            {
+              "storage.commodity": st.commodity,
+              ceilingHeight_ft: a.ceilingHeight_ft,
+              "sprinkler.systemType": s?.systemType,
+              // Needed to tell low-piled from incidental storage (2.3.2).
+              ...(incidentalMaxArea(st.commodity, a.hazardCategory) != null ? { "storage.area_ft2": st.area_ft2 } : {}),
+            },
+            a.name,
+          );
+          if (n) return n;
+          const label = `${st.height_ft} ft of ${tableCommodity(st.commodity!).replace(/-/g, " ")}${st.area_ft2 ? ` over ${fmt(st.area_ft2)} ft²` : ""}`;
+          if (s!.systemType !== "wet")
+            return {
+              status: "fail",
+              location: a.name,
+              message: `${label} is low-piled storage; DS 3-26 Table 3 gives wet-system designs only.`,
+              required: "Wet system per DS 3-26 Table 3, or a DS 8-9 design",
+              actual: `${s!.systemType} system`,
+              recommendation: "Use a wet system over the storage, or protect it to DS 8-9.",
+            };
+          const all = lowPiledOptions(st.commodity!, a.ceilingHeight_ft!);
+          if (!all.length)
+            return {
+              status: "fail",
+              location: a.name,
+              message: `DS 3-26 Table 3 has no design for ${label} under a ${a.ceilingHeight_ft} ft ceiling.`,
+              required: "Ceiling within Table 3 (up to 60 ft), or protection per DS 8-9",
+              actual: `${a.ceilingHeight_ft} ft ceiling`,
+              recommendation: "Protect the storage per DS 8-9.",
+            };
+          const matching = lowPiledOptions(st.commodity!, a.ceilingHeight_ft!, s!);
+          const best = (matching.length ? matching : all).slice(0, 3).map(describeOption);
+          if (!matching.length)
+            return {
+              status: "fail",
+              location: a.name,
+              message: `Table 3 has no design for ${label} with these sprinklers (K${s!.kFactor ?? "?"}${s!.orientation ? ` ${s!.orientation}` : ""}${s!.response ? ` ${s!.response}-response` : ""}).`,
+              required: best.join("; "),
+              actual: `K${s!.kFactor ?? "?"}`,
+              recommendation: `Use sprinklers with a Table 3 design, for example ${best[0]}.`,
+            };
+          const nn = needs({ "sprinkler.designSprinklerCount": s!.designSprinklerCount, "sprinkler.designPressure_psi": s!.designPressure_psi }, a.name);
+          if (nn) return { ...nn, message: `${nn.message} Table 3 designs for this sprinkler: ${best.join("; ")}.` };
+          const actual = `${s!.designSprinklerCount} sprinklers @ ${s!.designPressure_psi} psi`;
+          const met = matching.find((o) => s!.designSprinklerCount! >= o.sprinklers && s!.designPressure_psi! >= o.psi - 1e-9);
+          if (met) return { status: "pass", location: a.name, message: `Design meets ${describeOption(met)}.`, required: `≥ ${met.sprinklers} @ ${met.psi} psi`, actual };
+          return { status: "fail", location: a.name, message: `The design (${actual}) is below DS 3-26 Table 3 for ${label}.`, required: best.join("; "), actual, recommendation: `Design for ${best[0]}.` };
+        });
+    },
+  },
+  {
+    id: "dry-water-delivery",
+    title: "Dry-pipe water delivery time",
+    dataSheet: "3-26",
+    category: "Sprinkler protection",
+    severity: "medium",
+    run(m) {
+      return m.areas
+        .filter((a) => a.sprinklered && (a.sprinkler?.systemType === "dry" || a.sprinkler?.systemType === "preaction"))
+        .map((a): Result => {
+          const s = a.sprinkler!;
+          const n = needs({ "sprinkler.waterDeliveryTime_s": s.waterDeliveryTime_s }, a.name);
+          if (n) return n;
+          const storage = storageCategory(a) === "ds8-9";
+          const opt = storage ? matchingOption(a) : null;
+          const basis = s.waterDeliveryBasis;
+          const table = storage ? DRY_DELIVERY_S.storage : DRY_DELIVERY_S.nonstorage;
+          // Unknown basis: hold to the stricter (multi-sprinkler) limit.
+          let limit: number = opt?.maxWaterDelivery_s ?? (basis ? table[basis] : 40);
+          let src = opt?.maxWaterDelivery_s ? `DS 8-9 Table ${opt.table}` : storage ? "DS 8-9 2.3.2.5" : "DS 3-26 2.3.1.6.2";
+          if (storage && basis === "1-sprinkler" && !opt?.maxWaterDelivery_s) {
+            limit = 40;
+            src += " (single-sprinkler timing applies only to a cut-off area with one sprinkler)";
+          }
+          const t = s.waterDeliveryTime_s!;
+          const required = `≤ ${limit} s${basis ? ` (${basis.replace("-", " ")} test)` : ""} — ${src}`;
+          const actual = `${t} s${basis ? "" : ", test basis not recorded"}`;
+          if (t <= limit) return { status: "pass", location: a.name, message: "Water reaches the remote sprinklers in time.", required, actual };
+          if (!basis && !storage && t <= 60)
+            return {
+              status: "warning",
+              location: a.name,
+              message: `${t} s meets the 60 s single-sprinkler limit but not the 40 s four-sprinkler one.`,
+              required,
+              actual,
+              recommendation: "Record how many sprinklers were opened for the test.",
+            };
+          return {
+            status: "fail",
+            location: a.name,
+            message: `Water takes ${t} s to reach the remote sprinklers.`,
+            required,
+            actual,
+            recommendation: "Add an accelerator or quick-opening device, reduce the system volume (split the system), or convert to wet.",
+          };
         });
     },
   },
@@ -140,7 +250,7 @@ export function governingDemand(designAreas: BuildingModel["areas"]) {
   let worst = { name: "", demand: 0, sprinkler: 0, hose: 0 };
   for (const a of designAreas) {
     const s = a.sprinkler!;
-    const crit = nonstorageDesign(a.hazardCategory!, a.ceilingHeight_ft, s.systemType);
+    const crit = nonstorageDesign(a.hazardCategory!, a.ceilingHeight_ft, s.systemType, s);
     const hose = NONSTORAGE_DEMAND[a.hazardCategory!].hose_gpm;
     const density = Math.max(s.designDensity_gpm_ft2!, crit?.density_gpm_ft2 ?? 0);
     const area = Math.max(s.designArea_ft2!, crit?.area_ft2 ?? 0);

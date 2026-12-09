@@ -7,6 +7,7 @@
  * A design listed for a higher ceiling height may also be used
  * (DS 8-9 2.3.3.7.1), so every row at or above the actual ceiling counts.
  */
+import { incidentalMaxArea, lowPiledMaxHeight } from "./criteria";
 import data from "./data/ds8-9-tables.json";
 import type { Area, Sprinkler, Storage } from "./model";
 
@@ -134,11 +135,12 @@ export function storageOptions(
   commodity: Commodity,
   arrangement: Storage["arrangement"],
   ceiling_ft: number,
-  sprinkler: Partial<Pick<Sprinkler, "systemType" | "kFactor" | "orientation" | "response">> = {},
+  sprinkler: Partial<Pick<Sprinkler, "systemType" | "kFactor" | "orientation" | "response" | "coverage">> = {},
 ): StorageOption[] {
   const system = sprinkler.systemType && sprinkler.systemType !== "wet" ? "dry" : "wet";
   return allStorageOptions(commodity, arrangement)
     .filter((o) => o.system === system && o.rowCeiling_ft >= ceiling_ft - 1e-9)
+    .filter((o) => !sprinkler.coverage || o.extendedCoverage === (sprinkler.coverage === "extended"))
     .filter((o) => !(o.table === "14a" || o.table === "14b") || ceiling_ft > 30)
     .filter((o) => sprinkler.kFactor == null || Math.abs(o.k - sprinkler.kFactor) < 0.05)
     .filter((o) => !sprinkler.orientation || o.orientation === sprinkler.orientation)
@@ -159,3 +161,130 @@ export function matchingOption(a: Area): StorageOption | null {
 }
 
 export const STORAGE_TABLE_SOURCE = data.source;
+
+// ------------------------------------------------------------------ storage category
+
+
+export type StorageCategory = "none" | "incidental" | "low-piled" | "ds8-9";
+
+/**
+ * Which data sheet governs an area's storage (DS 3-26 2.3.2–2.3.4):
+ * - incidental: within the height and area limits, protected by the hazard category (Table 2)
+ * - low-piled: within the height limit only, protected per DS 3-26 Table 3
+ * - ds8-9: higher storage, or uncartoned expanded plastic (not in Table 3)
+ * Unknown height counts as DS 8-9 so the storage checks ask for it.
+ */
+export function storageCategory(a: Pick<Area, "storage" | "hazardCategory">): StorageCategory {
+  const st = a.storage;
+  if (!st || !st.arrangement || st.arrangement === "none") return "none";
+  if (st.height_ft == null || st.height_ft > lowPiledMaxHeight(st.commodity)) return "ds8-9";
+  const maxIncidental = incidentalMaxArea(st.commodity, a.hazardCategory);
+  if (maxIncidental != null && st.area_ft2 != null && st.area_ft2 <= maxIncidental) return "incidental";
+  if (st.commodity && tableCommodity(st.commodity) === "uncartoned-expanded-plastic") return "ds8-9";
+  return "low-piled";
+}
+
+// ------------------------------------------------------------------ DS 3-26 Table 3
+
+/**
+ * DS 3-26 (April 2019) Table 3, low-piled storage: wet system, 160°F sprinklers,
+ * number of sprinklers @ psi. "cep" = up to cartoned expanded plastic; "uup" =
+ * uncartoned unexpanded plastic. Note 1: Class 1–3 up to 10 ft high use the CEP
+ * 30 ft row whatever the ceiling height. Transcribed from page 7.
+ */
+const T3_COLS = {
+  pendent: {
+    quick: ["11.2", "14.0", "16.8", "22.4", "25.2", "25.2EC"],
+    standard: ["11.2", "14.0", "19.6", "25.2"],
+  },
+  upright: {
+    quick: ["11.2", "14.0", "14.0EC", "16.8", "25.2EC"],
+    standard: ["11.2", "16.8", "25.2"],
+  },
+} as const;
+type T3Row = [number, ...(string | null)[]];
+const T3: Record<"cep" | "uup", Record<"pendent" | "upright", { quick: T3Row[]; standard: T3Row[] }>> = {
+  cep: {
+    pendent: {
+      quick: [
+        [30, "25@7", "25@7", "25@7", "25@15", "25@15", "6@52"],
+        [45, "25@16", "25@10", "25@7", "25@15", "25@15", "6@52"],
+        [60, "25@16", "25@10", "25@7", "25@15", "25@15", "6@52"],
+      ],
+      standard: [[30, "25@7", "25@7", "25@16", "25@15"]],
+    },
+    upright: {
+      quick: [
+        [30, "25@7", "25@7", "6@73", "25@7", "6@52"],
+        [45, "25@16", "25@10", null, "25@7", "6@52"],
+        [60, "25@16", "25@10", null, "25@7", "6@52"],
+      ],
+      standard: [[30, "25@7", "25@7", "25@7"]],
+    },
+  },
+  uup: {
+    pendent: {
+      quick: [
+        [30, "25@50", "10@62", "10@43", "14@24", "14@19", null],
+        [45, null, "10@62", "10@43", "14@24", "14@19", null],
+        [60, null, null, null, "10@50", "10@40", null],
+      ],
+      standard: [[30, "25@50", null, null, "25@15"]],
+    },
+    upright: {
+      quick: [
+        [30, "25@50", "10@62", null, "10@43", null],
+        [45, null, "10@62", null, "10@43", null],
+      ],
+      standard: [[30, "25@50", "25@22", "25@15"]],
+    },
+  },
+};
+
+/** Acceptable DS 3-26 Table 3 designs, sorted by flow (lowest first). Wet systems only. */
+export function lowPiledOptions(
+  commodity: Commodity,
+  ceiling_ft: number,
+  sprinkler: Partial<Pick<Sprinkler, "systemType" | "kFactor" | "orientation" | "response" | "coverage">> = {},
+): StorageOption[] {
+  if (sprinkler.systemType && sprinkler.systemType !== "wet") return [];
+  const c = tableCommodity(commodity);
+  if (c === "uncartoned-expanded-plastic") return [];
+  const group = c === "uncartoned-unexpanded-plastic" ? "uup" : "cep";
+  const classOneToThree = c === "class-1-2" || c === "class-3";
+  const ceiling = classOneToThree ? 30 : ceiling_ft; // Note 1
+  const out: StorageOption[] = [];
+  for (const orientation of ["pendent", "upright"] as const)
+    for (const response of ["quick", "standard"] as const) {
+      const cols = T3_COLS[orientation][response];
+      for (const [h, ...cells] of T3[group][orientation][response]) {
+        if (h < ceiling - 1e-9) continue;
+        cells.forEach((cell, i) => {
+          if (!cell) return;
+          const [n, psi] = cell.split("@").map(Number);
+          const k = cols[i];
+          out.push({
+            table: "3-26 T3",
+            rowCeiling_ft: h,
+            system: "wet",
+            orientation,
+            response,
+            k: parseFloat(k),
+            extendedCoverage: k.endsWith("EC"),
+            sprinklers: n,
+            psi,
+            hose250: false,
+            hose_gpm: 0,
+            duration_min: 60,
+            ...(classOneToThree ? { note: "Class 1–3 up to 10 ft high: CEP guidelines for a 30 ft ceiling (Table 3 note 1)." } : {}),
+          });
+        });
+      }
+    }
+  return out
+    .filter((o) => sprinkler.kFactor == null || Math.abs(o.k - sprinkler.kFactor) < 0.05)
+    .filter((o) => !sprinkler.coverage || o.extendedCoverage === (sprinkler.coverage === "extended"))
+    .filter((o) => !sprinkler.orientation || o.orientation === sprinkler.orientation)
+    .filter((o) => !sprinkler.response || o.response === sprinkler.response)
+    .sort((a, b) => optionFlow(a) - optionFlow(b) || a.rowCeiling_ft - b.rowCeiling_ft);
+}

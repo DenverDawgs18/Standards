@@ -1,4 +1,4 @@
-import { matchingOption } from "./storage-tables";
+import { matchingOption, storageCategory } from "./storage-tables";
 import { HYDRAULICS, NONSTORAGE_DEMAND, nonstorageDesign, storageHoseDuration } from "./criteria";
 import type { Area, BuildingModel } from "./model";
 
@@ -46,7 +46,9 @@ const nextSize = (n: number) => SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(n
  */
 export function hoseAndDuration(a: Area): { hose_gpm: number; duration_min: number } | null {
   const s = a.sprinkler;
-  if (s && (s.sprinklerType === "esfr" || s.sprinklerType === "control-mode-storage")) {
+  const cat = storageCategory(a);
+  if (cat === "low-piled") return a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory] : { hose_gpm: 250, duration_min: 60 };
+  if (s && cat === "ds8-9" && (s.sprinklerType === "esfr" || s.sprinklerType === "control-mode-storage")) {
     const opt = matchingOption(a);
     if (opt) return { hose_gpm: opt.hose_gpm, duration_min: opt.duration_min };
     const cov = s.maxCoveragePerSprinkler_ft2 ?? (s.maxSpacing_ft ? s.maxSpacing_ft ** 2 : 100);
@@ -74,7 +76,7 @@ export function calculateArea(a: Area): HydraulicResult | null {
     minFlow = k * Math.sqrt(minPressure);
   } else if (s.designDensity_gpm_ft2 && s.designArea_ft2 && coverage) {
     method = "density-area";
-    const crit = a.hazardCategory ? nonstorageDesign(a.hazardCategory, a.ceilingHeight_ft, s.systemType) : null;
+    const crit = a.hazardCategory ? nonstorageDesign(a.hazardCategory, a.ceilingHeight_ft, s.systemType, s) : null;
     const designArea = Math.max(s.designArea_ft2, crit?.area_ft2 ?? 0);
     n = Math.ceil(designArea / coverage - 1e-9);
     minFlow = s.designDensity_gpm_ft2 * coverage;

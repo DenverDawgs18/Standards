@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { evaluate } from "../src/shared/engine";
 import { parseIfc, parseRating } from "../src/shared/importers/ifc";
-import { emptyModel, normalizeModel } from "../src/shared/model";
+import { emptyModel, emptyStorage, normalizeModel } from "../src/shared/model";
 import { requiredWindClass } from "../src/shared/rules/building";
 import { inRackMaxIncrement, nonstorageDesign, storageHoseDuration, transformerSeparation } from "../src/shared/criteria";
-import { storageOptions } from "../src/shared/storage-tables";
+import { lowPiledOptions, storageCategory, storageOptions } from "../src/shared/storage-tables";
+import { wallDistances } from "../src/shared/geometry";
 
 const load = (f: string) => normalizeModel(JSON.parse(readFileSync(new URL(`../samples/${f}`, import.meta.url), "utf8")));
 const statusOf = (report: ReturnType<typeof evaluate>, ruleId: string, location?: string) =>
@@ -216,5 +217,69 @@ describe("DS 8-9 storage tables", () => {
   it("uses the commodity's Fig. 15 in-rack increment, 25 ft for Class 1–2", () => {
     expect(inRackMaxIncrement("class-1-2")).toBe(25);
     expect(inRackMaxIncrement("class-1-3")).toBe(20);
+  });
+});
+
+describe("DS 3-26 storage and selection rules, DS 2-0 wall distances", () => {
+  const office = () => load("office-compliant.json").model;
+  it("applies the Table 2 note 2 reduction for K11.2EC / K14.0EC upright", () => {
+    const ec = { kFactor: 14, coverage: "extended", orientation: "upright" };
+    expect(nonstorageDesign("HC-2", 25, "wet", ec)).toMatchObject({ density_gpm_ft2: 0.3, area_ft2: 1000, minSprinklers: 4 });
+    expect(nonstorageDesign("HC-3", 25, "wet", { ...ec, kFactor: 11.2 })).toMatchObject({ area_ft2: 1500, minSprinklers: 6 });
+    expect(nonstorageDesign("HC-1", 25, "wet", ec)).toEqual({ density_gpm_ft2: 0.1, area_ft2: 1500 }); // HC-1 excluded
+    expect(nonstorageDesign("HC-2", 35, "wet", ec)).toEqual({ density_gpm_ft2: 0.2, area_ft2: 2500 }); // over 30 ft
+  });
+  it("classifies incidental, low-piled and DS 8-9 storage", () => {
+    const st = (over: object) => ({ hazardCategory: "HC-2" as const, storage: { ...emptyStorage(), arrangement: "palletized" as const, ...over } });
+    expect(storageCategory(st({ commodity: "class-3", height_ft: 8, area_ft2: 150 }))).toBe("incidental");
+    expect(storageCategory(st({ commodity: "class-3", height_ft: 8, area_ft2: 900 }))).toBe("low-piled");
+    expect(storageCategory(st({ commodity: "class-3", height_ft: 12, area_ft2: 900 }))).toBe("ds8-9");
+    expect(storageCategory(st({ commodity: "cartoned-unexpanded-plastic", height_ft: 6, area_ft2: 60 }))).toBe("incidental");
+    expect(storageCategory(st({ commodity: "cartoned-unexpanded-plastic", height_ft: 7, area_ft2: 60 }))).toBe("ds8-9");
+    expect(storageCategory(st({ commodity: "uncartoned-expanded-plastic", height_ft: 5, area_ft2: 500 }))).toBe("ds8-9");
+  });
+  it("reads DS 3-26 Table 3 (low-piled storage)", () => {
+    // UUP, 45 ft ceiling, K16.8 pendent QR: 10 @ 43 psi.
+    expect(lowPiledOptions("uncartoned-unexpanded-plastic", 45, { kFactor: 16.8, orientation: "pendent", response: "quick" })[0]).toMatchObject({ sprinklers: 10, psi: 43 });
+    // Class 1–3 use the CEP 30 ft row whatever the ceiling (note 1): K11.2 pendent QR 25 @ 7.
+    expect(lowPiledOptions("class-3", 60, { kFactor: 11.2, orientation: "pendent", response: "quick" })[0]).toMatchObject({ rowCeiling_ft: 30, sprinklers: 25, psi: 7 });
+    expect(lowPiledOptions("class-4", 30, { systemType: "dry" })).toEqual([]);
+  });
+  it("checks low-piled storage against Table 3", () => {
+    const m = office();
+    const a = m.areas[0];
+    a.storage = { ...emptyStorage(), arrangement: "shelf", commodity: "cartoned-unexpanded-plastic", height_ft: 6, area_ft2: 2000 };
+    a.ceilingHeight_ft = 20;
+    a.sprinkler = { ...a.sprinkler!, systemType: "wet", kFactor: 16.8, orientation: "pendent", response: "quick", designSprinklerCount: 25, designPressure_psi: 7 };
+    expect(statusOf(evaluate(m), "low-piled-storage", a.name)).toEqual(["pass"]);
+    expect(statusOf(evaluate(m), "nonstorage-design-density", a.name)).toEqual([]);
+    a.sprinkler.designPressure_psi = 5;
+    expect(statusOf(evaluate(m), "low-piled-storage", a.name)).toEqual(["fail"]);
+  });
+  it("limits dry-pipe water delivery time", () => {
+    const m = office();
+    const a = m.areas.find((x) => x.sprinkler?.systemType === "preaction")!;
+    expect(statusOf(evaluate(m), "dry-water-delivery", a.name)).toEqual(["pass"]);
+    a.sprinkler!.waterDeliveryTime_s = 50;
+    expect(statusOf(evaluate(m), "dry-water-delivery", a.name)).toEqual(["fail"]); // 4-sprinkler test: 40 s
+    a.sprinkler!.waterDeliveryBasis = "1-sprinkler";
+    expect(statusOf(evaluate(m), "dry-water-delivery", a.name)).toEqual(["pass"]); // 1-sprinkler test: 60 s
+  });
+  it("flags standard response above 60 ft and quick response on HC-3 dry systems", () => {
+    const m = office();
+    const a = m.areas[0];
+    a.ceilingHeight_ft = 70;
+    a.sprinkler = { ...a.sprinkler!, response: "standard" };
+    expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual(["fail"]);
+    a.sprinkler.response = "quick";
+    expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual(["pass"]);
+  });
+  it("measures wall and corner distances", () => {
+    const room = [{ x_ft: 0, y_ft: 0 }, { x_ft: 30, y_ft: 0 }, { x_ft: 30, y_ft: 30 }, { x_ft: 0, y_ft: 30 }];
+    const grid = (off: number) => [off, off + 10, off + 20].flatMap((x) => [off, off + 10, off + 20].map((y) => ({ x_ft: x, y_ft: y })));
+    expect(wallDistances(room, grid(5), 15)).toMatchObject({ tooClose: 0, farRows: 0, farCorners: 0 });
+    // Shifted 3 ft: one side 8 ft from the walls (> 7.5 ft) and corners 11.3 ft away (> 11.25 ft).
+    expect(wallDistances(room, grid(2), 15)).toMatchObject({ farRows: 2, farCorners: 1 });
+    expect(wallDistances(room, [{ x_ft: 0.2, y_ft: 15 }], 15).tooClose).toBe(1);
   });
 });

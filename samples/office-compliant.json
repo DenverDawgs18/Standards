@@ -73,7 +73,11 @@
         "maxCoveragePerSprinkler_ft2": 130,
         "designDensity_gpm_ft2": 0.1,
         "designArea_ft2": 1950,
-        "deflectorToTopOfStorage_ft": null
+        "deflectorToTopOfStorage_ft": null,
+        "response": "standard",
+        "coverage": "standard",
+        "waterDeliveryTime_s": 35,
+        "waterDeliveryBasis": "4-sprinklers"
       },
       "storage": null,
       "ignitableLiquids": null,

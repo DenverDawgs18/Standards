@@ -33,6 +33,13 @@ export const Sprinkler = z.object({
   kFactor: num,
   orientation: z.enum(["pendent", "upright"]).nullable().default(null),
   response: z.enum(["quick", "standard"]).nullable().default(null).describe("Thermal response: quick (QR, incl. ESFR) or standard (SR)"),
+  coverage: z.enum(["standard", "extended"]).nullable().default(null).describe("Standard or extended coverage (EC) sprinklers"),
+  waterDeliveryTime_s: num.default(null).describe("Dry/preaction systems: measured time from sprinkler operation to water at the test outlet"),
+  waterDeliveryBasis: z
+    .enum(["1-sprinkler", "2-sprinklers", "4-sprinklers"])
+    .nullable()
+    .default(null)
+    .describe("How many remote sprinklers were opened for the water delivery test"),
   temperatureRating_F: num,
   maxSpacing_ft: num.describe("Largest distance between adjacent sprinklers on a branch line or between lines"),
   minSpacing_ft: num.describe("Smallest distance between adjacent sprinklers"),
@@ -48,6 +55,7 @@ export type Sprinkler = z.infer<typeof Sprinkler>;
 export const Storage = z.object({
   arrangement: z.enum(["none", "rack", "solid-pile", "palletized", "shelf"]).nullable(),
   height_ft: num,
+  area_ft2: num.default(null).describe("Floor area the storage occupies (piles or racks and the aisles between them)"),
   commodity: z
     .enum([
       "class-1-2",
@@ -71,7 +79,7 @@ export const Storage = z.object({
 export type Storage = z.infer<typeof Storage>;
 
 export function emptyStorage(): Storage {
-  return { arrangement: null, height_ft: null, commodity: null, inRackSprinklers: null, rackType: null, inRackLevels: null, inRackVerticalSpacing_ft: null };
+  return { arrangement: null, height_ft: null, area_ft2: null, commodity: null, inRackSprinklers: null, rackType: null, inRackLevels: null, inRackVerticalSpacing_ft: null };
 }
 
 const Point = z.object({ x_ft: z.number(), y_ft: z.number() });
@@ -381,6 +389,9 @@ export function emptySprinkler(): Sprinkler {
     kFactor: null,
     orientation: null,
     response: null,
+    coverage: null,
+    waterDeliveryTime_s: null,
+    waterDeliveryBasis: null,
     temperatureRating_F: null,
     maxSpacing_ft: null,
     minSpacing_ft: null,
