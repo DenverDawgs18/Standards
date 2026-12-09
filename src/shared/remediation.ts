@@ -3,6 +3,8 @@ import {
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
   IGNITABLE,
+  IN_RACK,
+  LITHIUM_ION,
   MIN_HAZARD_BY_OCCUPANCY,
   NONSTORAGE_DEMAND,
   STORAGE,
@@ -331,6 +333,42 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   "water-supply-duration": ({ m }) => {
     const req = Math.max(...m.areas.map((a) => (a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory].duration_min : 0)));
     return { action: `Provide at least ${req} minutes of water, for example with a suction tank.`, changes: [set("waterSupply.duration_min", req)] };
+  },
+  "in-rack-vertical-spacing": ({ i, area }) => {
+    if (!area?.storage) return null;
+    const h = area.storage.height_ft;
+    const levels = h ? Math.max(1, Math.ceil(h / IN_RACK.maxVerticalSpacing_ft) - 1) : null;
+    const spacing = h && levels ? Math.round((h / (levels + 1)) * 10) / 10 : IN_RACK.maxVerticalSpacing_ft;
+    return {
+      action: levels ? `Use ${levels} in-rack levels, ${spacing} ft apart.` : `Add in-rack levels no more than ${IN_RACK.maxVerticalSpacing_ft} ft apart.`,
+      changes: [...(levels ? [set(ap(i, "storage.inRackLevels"), levels)] : []), set(ap(i, "storage.inRackVerticalSpacing_ft"), spacing)],
+    };
+  },
+  "draft-curtains": ({ m }) =>
+    m.systems.draftCurtains
+      ? { action: "Remove the draft curtains inside the ESFR area.", changes: [set("systems.draftCurtains", false)] }
+      : { action: "Install a draft curtain where the ESFR area meets other sprinklers.", changes: [set("systems.draftCurtains", true)] },
+  "roof-solar": () => ({
+    action: "Use FM Approved PV modules and racking on an FM Approved Class 1 roof.",
+    changes: [set("construction.roof.solarFmApproved", true), set("construction.roof.fmApprovedAssembly", true)],
+  }),
+  "lithium-ion": ({ m, i, area }) => {
+    if (!area) return null;
+    const changes: Partial["changes"] = [];
+    let p: Partial | null = null;
+    if (!area.sprinklered) {
+      p = designSprinklers(m, i, {});
+      changes.push(set(ap(i, "sprinklered"), true), ...p.changes);
+    }
+    if (area.lithiumIon === "energy-storage-system" && (area.lithiumIonCutoffRating_hr ?? 0) < LITHIUM_ION.essCutoff_hr)
+      changes.push(set(ap(i, "lithiumIonCutoffRating_hr"), LITHIUM_ION.essCutoff_hr));
+    if (!changes.length) return null;
+    return {
+      action: [p ? "Sprinkler the battery area" : null, changes.some((c) => c.path.endsWith("CutoffRating_hr")) ? `enclose it in a ${LITHIUM_ION.essCutoff_hr} hr room` : null].filter(Boolean).join(" and ") + ".",
+      changes,
+      layout: p?.layout,
+      notes: p?.notes,
+    };
   },
   "fire-pump-approved": () => ({ action: "Replace with an FM Approved fire pump, driver and controller.", changes: [set("waterSupply.firePumpFmApproved", true)] }),
   "exterior-wall-combustible-insulation": () => ({

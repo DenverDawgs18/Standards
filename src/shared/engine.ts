@@ -1,5 +1,6 @@
 import type { BuildingModel } from "./model";
 import { constructionRules, monitoringRules, naturalHazardRules, specialHazardRules } from "./rules/building";
+import { hazardRules } from "./rules/hazards";
 import { sprinklerRules } from "./rules/sprinklers";
 import { storageRules, waterRules } from "./rules/storage-water";
 import type { Finding, Report, Rule, Severity, Status } from "./types";
@@ -12,6 +13,7 @@ export const RULES: Rule[] = [
   ...naturalHazardRules,
   ...monitoringRules,
   ...specialHazardRules,
+  ...hazardRules,
 ];
 
 const SEVERITY_WEIGHT: Record<Severity, number> = { critical: 8, high: 4, medium: 2, low: 1 };

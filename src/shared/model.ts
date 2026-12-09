@@ -106,6 +106,7 @@ export const Area = z.object({
   ceilingSlope_deg: num.describe("Ceiling/roof slope above the room (0 = flat)"),
   obstructions: z.array(Obstruction).nullable().describe("Beams, columns, ducts and lights near the ceiling"),
   lithiumIon: z.enum(["none", "storage", "energy-storage-system", "charging"]).nullable(),
+  lithiumIonCutoffRating_hr: num.describe("Fire rating of the room enclosing lithium-ion batteries"),
   footprint: z
     .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
     .nullable()
@@ -307,6 +308,7 @@ export function emptyArea(id: string, name: string): Area {
     ceilingSlope_deg: null,
     obstructions: null,
     lithiumIon: null,
+    lithiumIonCutoffRating_hr: null,
     footprint: null,
     existingSprinklers: null,
     proposedSprinklers: null,

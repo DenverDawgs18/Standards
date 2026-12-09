@@ -122,3 +122,52 @@ describe("IFC import", () => {
     expect(() => parseIfc("hello")).toThrow();
   });
 });
+
+describe("hazard rules", () => {
+  const base = () => load("distribution-center.json").model;
+  it("checks in-rack level spacing", () => {
+    const m = base();
+    const a = m.areas.find((x) => x.storage?.arrangement === "rack")!;
+    a.storage = { ...a.storage!, inRackSprinklers: true, inRackVerticalSpacing_ft: 12 };
+    expect(statusOf(evaluate(m), "in-rack-vertical-spacing", a.name)[0]).toBe("fail");
+    a.storage.inRackVerticalSpacing_ft = 10;
+    expect(statusOf(evaluate(m), "in-rack-vertical-spacing", a.name)[0]).toBe("pass");
+  });
+  it("requires approved roof-mounted solar", () => {
+    const m = base();
+    m.construction.roof.solarPanels = true;
+    m.construction.roof.solarFmApproved = false;
+    m.construction.roof.fmApprovedAssembly = true;
+    expect(statusOf(evaluate(m), "roof-solar")[0]).toBe("fail");
+    m.construction.roof.solarFmApproved = true;
+    expect(statusOf(evaluate(m), "roof-solar")[0]).toBe("pass");
+  });
+  it("needs a cut-off, sprinklered room for a battery ESS", () => {
+    const m = base();
+    const a = m.areas[0];
+    a.lithiumIon = "energy-storage-system";
+    a.lithiumIonCutoffRating_hr = 1;
+    expect(statusOf(evaluate(m), "lithium-ion", a.name)[0]).toBe("fail");
+    a.lithiumIonCutoffRating_hr = 2;
+    a.sprinklered = true;
+    expect(statusOf(evaluate(m), "lithium-ion", a.name)[0]).toBe("pass");
+  });
+  it("flags steep ceilings over ESFR", () => {
+    const m = base();
+    const a = m.areas.find((x) => x.sprinkler?.sprinklerType === "esfr")!;
+    const before = statusOf(evaluate(m), "esfr-limits", a.name)[0];
+    a.ceilingSlope_deg = 15;
+    expect(statusOf(evaluate(m), "esfr-limits", a.name)[0]).toBe("fail");
+    a.ceilingSlope_deg = 5;
+    expect(statusOf(evaluate(m), "esfr-limits", a.name)[0]).toBe(before);
+  });
+  it("wants draft curtains where ESFR meets other sprinklers", () => {
+    const m = base();
+    const types = new Set(m.areas.filter((a) => a.sprinklered).map((a) => a.sprinkler?.sprinklerType));
+    m.systems.draftCurtains = false;
+    const s = statusOf(evaluate(m), "draft-curtains")[0];
+    if (types.has("esfr") && types.size > 1) expect(s).toBe("fail");
+    m.systems.draftCurtains = true;
+    if (types.has("esfr") && types.size > 1) expect(statusOf(evaluate(m), "draft-curtains")[0]).toBe("pass");
+  });
+});

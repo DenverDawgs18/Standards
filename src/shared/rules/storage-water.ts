@@ -1,4 +1,4 @@
-import { DRY_SYSTEM_AREA_FACTOR, FIRE_PUMP, NONSTORAGE_DEMAND, STORAGE } from "../criteria";
+import { DRY_SYSTEM_AREA_FACTOR, FIRE_PUMP, NONSTORAGE_DEMAND, SLOPE, STORAGE } from "../criteria";
 import { calculateBuilding } from "../hydraulics";
 import type { BuildingModel } from "../model";
 import type { Rule } from "../types";
@@ -72,7 +72,8 @@ export const storageRules: Rule[] = [
           if (a.ceilingHeight_ft! > STORAGE.esfrMaxCeiling_ft) problems.push(`ceiling ${a.ceilingHeight_ft} ft exceeds the ${STORAGE.esfrMaxCeiling_ft} ft ESFR limit`);
           if (a.sprinkler!.deflectorToTopOfStorage_ft! < STORAGE.minDeflectorClearance_ft)
             problems.push(`only ${a.sprinkler!.deflectorToTopOfStorage_ft} ft between deflectors and storage`);
-          const required = `Ceiling ≤ ${STORAGE.esfrMaxCeiling_ft} ft; ≥ ${STORAGE.minDeflectorClearance_ft} ft clearance below deflectors`;
+          if ((a.ceilingSlope_deg ?? 0) > SLOPE.esfrMax_deg + 0.05) problems.push(`ceiling slope ${a.ceilingSlope_deg}° is steeper than 2 in 12 (${Math.round(SLOPE.esfrMax_deg * 10) / 10}°)`);
+          const required = `Ceiling ≤ ${STORAGE.esfrMaxCeiling_ft} ft, slope ≤ 2 in 12; ≥ ${STORAGE.minDeflectorClearance_ft} ft clearance below deflectors`;
           const actual = `Ceiling ${a.ceilingHeight_ft} ft; ${a.sprinkler!.deflectorToTopOfStorage_ft} ft clearance`;
           if (!problems.length) return { status: "pass", location: a.name, message: "Within ESFR limits.", required, actual };
           return {
