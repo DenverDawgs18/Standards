@@ -37,6 +37,8 @@ export const Sprinkler = z.object({
   maxCoveragePerSprinkler_ft2: num,
   designDensity_gpm_ft2: num,
   designArea_ft2: num,
+  designSprinklerCount: num.describe("For number-of-sprinklers designs (ESFR, storage tables): sprinklers flowing"),
+  designPressure_psi: num.describe("For number-of-sprinklers designs: minimum pressure at each flowing sprinkler"),
   deflectorToTopOfStorage_ft: num.describe("Vertical clearance between sprinkler deflectors and the top of storage"),
 });
 export type Sprinkler = z.infer<typeof Sprinkler>;
@@ -54,8 +56,27 @@ export const Storage = z.object({
     ])
     .nullable(),
   inRackSprinklers: bool,
+  rackType: z.enum(["single-row", "double-row", "multiple-row"]).nullable(),
+  inRackLevels: num,
+  inRackVerticalSpacing_ft: num.describe("Largest vertical distance between in-rack sprinkler levels (or floor to first level)"),
 });
 export type Storage = z.infer<typeof Storage>;
+
+export function emptyStorage(): Storage {
+  return { arrangement: null, height_ft: null, commodity: null, inRackSprinklers: null, rackType: null, inRackLevels: null, inRackVerticalSpacing_ft: null };
+}
+
+const Point = z.object({ x_ft: z.number(), y_ft: z.number() });
+
+export const Obstruction = z.object({
+  kind: z.enum(["beam", "column", "duct", "cable-tray", "light", "other"]),
+  name: z.string().nullable(),
+  /** Plan outline in the room's own coordinates. */
+  outline: z.array(Point),
+  /** Height of the obstruction's underside above the floor. */
+  bottom_ft: num,
+});
+export type Obstruction = z.infer<typeof Obstruction>;
 
 export const IgnitableLiquids = z.object({
   quantity_gal: num,
@@ -78,6 +99,13 @@ export const Area = z.object({
   storage: Storage.nullable(),
   ignitableLiquids: IgnitableLiquids.nullable(),
   smokeDetection: bool,
+  plan: z
+    .object({ x_ft: z.number(), y_ft: z.number(), rotation_deg: z.number() })
+    .nullable()
+    .describe("Where the room's own coordinates sit on the building plan"),
+  ceilingSlope_deg: num.describe("Ceiling/roof slope above the room (0 = flat)"),
+  obstructions: z.array(Obstruction).nullable().describe("Beams, columns, ducts and lights near the ceiling"),
+  lithiumIon: z.enum(["none", "storage", "energy-storage-system", "charging"]).nullable(),
   footprint: z
     .array(z.object({ x_ft: z.number(), y_ft: z.number() }))
     .nullable()
@@ -144,6 +172,9 @@ export const BuildingModel = z.object({
       hailRating: z.enum(["SH", "MH", "none"]).nullable(),
       designSnowLoad_psf: num,
       combustibleInsulation: bool,
+      pitch_deg: num.describe("Roof slope"),
+      solarPanels: bool,
+      solarFmApproved: bool.describe("Roof-mounted PV modules and mounting are FM Approved for the roof assembly"),
     }),
     concealedSpaces: z.object({
       combustible: bool,
@@ -153,12 +184,16 @@ export const BuildingModel = z.object({
   areas: z.array(Area),
   fireWalls: z.array(FireWall),
   waterSupply: z.object({
+    staticPressure_psi: num.describe("Pressure with no water flowing (from the flow test)"),
     availableFlow_gpm: num.describe("Flow available at the residual pressure below"),
     residualPressure_psi: num,
     requiredSystemPressure_psi: num.describe("Hydraulically calculated pressure the most demanding system needs"),
     duration_min: num,
     firePumpPresent: bool,
     firePumpFmApproved: bool,
+    firePumpRatedFlow_gpm: num,
+    firePumpRatedPressure_psi: num,
+    tankCapacity_gal: num.describe("Usable water in a suction or gravity tank, if the supply relies on one"),
   }),
   systems: z.object({
     controlValvesSupervised: bool,
@@ -170,6 +205,7 @@ export const BuildingModel = z.object({
     smokeVentsAutomatic: bool,
     smokeVentOperatingTemp_F: num,
     extinguisherMaxTravel_ft: num,
+    draftCurtains: bool,
   }),
   criticalEquipment: z.object({
     lowestElevation_ft: num.describe("Elevation of the lowest critical equipment (switchgear, pumps, generators)"),
@@ -202,18 +238,25 @@ export function emptyModel(name = "Untitled building"): BuildingModel {
         hailRating: null,
         designSnowLoad_psf: null,
         combustibleInsulation: null,
+        pitch_deg: null,
+        solarPanels: null,
+        solarFmApproved: null,
       },
       concealedSpaces: { combustible: null, sprinklered: null },
     },
     areas: [],
     fireWalls: [],
     waterSupply: {
+      staticPressure_psi: null,
       availableFlow_gpm: null,
       residualPressure_psi: null,
       requiredSystemPressure_psi: null,
       duration_min: null,
       firePumpPresent: null,
       firePumpFmApproved: null,
+      firePumpRatedFlow_gpm: null,
+      firePumpRatedPressure_psi: null,
+      tankCapacity_gal: null,
     },
     systems: {
       controlValvesSupervised: null,
@@ -225,6 +268,7 @@ export function emptyModel(name = "Untitled building"): BuildingModel {
       smokeVentsAutomatic: null,
       smokeVentOperatingTemp_F: null,
       extinguisherMaxTravel_ft: null,
+      draftCurtains: null,
     },
     criticalEquipment: { lowestElevation_ft: null },
     transformers: [],
@@ -246,6 +290,10 @@ export function emptyArea(id: string, name: string): Area {
     storage: null,
     ignitableLiquids: null,
     smokeDetection: null,
+    plan: null,
+    ceilingSlope_deg: null,
+    obstructions: null,
+    lithiumIon: null,
     footprint: null,
     existingSprinklers: null,
     proposedSprinklers: null,
@@ -265,7 +313,7 @@ export function normalizeModel(input: unknown): { model: BuildingModel; issues: 
     );
     for (const a of merged.areas) {
       if (a.sprinkler) a.sprinkler = deepMerge(emptySprinkler(), a.sprinkler) as Sprinkler;
-      if (a.storage) a.storage = deepMerge({ arrangement: null, height_ft: null, commodity: null, inRackSprinklers: null }, a.storage) as Storage;
+      if (a.storage) a.storage = deepMerge(emptyStorage(), a.storage) as Storage;
       if (a.ignitableLiquids)
         a.ignitableLiquids = deepMerge(
           { quantity_gal: null, cutoffRoom: null, cutoffRating_hr: null, spillContainment: null },
@@ -313,6 +361,8 @@ export function emptySprinkler(): Sprinkler {
     maxCoveragePerSprinkler_ft2: null,
     designDensity_gpm_ft2: null,
     designArea_ft2: null,
+    designSprinklerCount: null,
+    designPressure_psi: null,
     deflectorToTopOfStorage_ft: null,
   };
 }

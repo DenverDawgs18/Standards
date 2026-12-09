@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { BuildingModel, emptySprinkler, type Area } from "./model";
+import { BuildingModel, emptySprinkler, emptyStorage, type Area } from "./model";
 
 /** A path into the building model, e.g. `areas[2].sprinkler.kFactor`. */
 export type Path = string;
@@ -27,7 +27,7 @@ export function getPath(obj: unknown, path: Path): unknown {
 
 const EMPTY_CHILD: Record<string, () => unknown> = {
   sprinkler: emptySprinkler,
-  storage: () => ({ arrangement: null, height_ft: null, commodity: null, inRackSprinklers: null }),
+  storage: emptyStorage,
   ignitableLiquids: () => ({ quantity_gal: null, cutoffRoom: null, cutoffRating_hr: null, spillContainment: null }),
 };
 
@@ -68,7 +68,7 @@ export function leafPaths(v: unknown, prefix = ""): Path[] {
   return v === null || v === undefined ? [] : [prefix];
 }
 
-const isLeafArray = (p: string) => /(proposedSprinklers|existingSprinklers|footprint|separates)$/.test(p);
+const isLeafArray = (p: string) => /(proposedSprinklers|existingSprinklers|footprint|obstructions|separates)$/.test(p);
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // ------------------------------------------------------------- field info

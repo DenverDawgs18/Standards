@@ -1,4 +1,5 @@
-import { DRY_SYSTEM_AREA_FACTOR, NONSTORAGE_DEMAND, STORAGE } from "../criteria";
+import { DRY_SYSTEM_AREA_FACTOR, FIRE_PUMP, NONSTORAGE_DEMAND, STORAGE } from "../criteria";
+import { calculateBuilding } from "../hydraulics";
 import type { BuildingModel } from "../model";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
@@ -123,7 +124,8 @@ export const waterRules: Rule[] = [
       const worst = governingDemand(designAreas);
       const required = `${fmt(worst.demand)} gpm (${fmt(worst.sprinkler)} sprinkler + ${fmt(worst.hose)} hose, governed by ${worst.name})`;
       const actual = `${fmt(w.availableFlow_gpm!)} gpm`;
-      const uncomputed = m.areas.filter((a) => a.sprinklered && !designAreas.includes(a));
+      // Number-of-sprinklers designs (ESFR) are covered by the hydraulic-demand check instead.
+      const uncomputed = m.areas.filter((a) => a.sprinklered && !designAreas.includes(a) && !(a.sprinkler?.designSprinklerCount && a.sprinkler?.designPressure_psi));
       if (w.availableFlow_gpm! >= worst.demand) {
         if (uncomputed.length)
           return [{
@@ -156,10 +158,84 @@ export const waterRules: Rule[] = [
       const w = m.waterSupply;
       const n = needs({ "waterSupply.residualPressure_psi": w.residualPressure_psi, "waterSupply.requiredSystemPressure_psi": w.requiredSystemPressure_psi });
       if (n) return [n];
+      const pump = w.firePumpPresent && w.firePumpRatedPressure_psi ? w.firePumpRatedPressure_psi : 0;
+      const available = w.residualPressure_psi! + pump;
       const required = `≥ ${fmt(w.requiredSystemPressure_psi!)} psi`;
-      const actual = `${fmt(w.residualPressure_psi!)} psi`;
-      if (w.residualPressure_psi! >= w.requiredSystemPressure_psi!) return [{ status: "pass", message: "Residual pressure covers the calculated system pressure.", required, actual }];
+      const actual = pump ? `${fmt(available)} psi (${fmt(w.residualPressure_psi!)} residual + ${fmt(pump)} pump)` : `${fmt(w.residualPressure_psi!)} psi`;
+      if (available >= w.requiredSystemPressure_psi!) return [{ status: "pass", message: pump ? "Residual pressure plus the fire pump covers the calculated system pressure." : "Residual pressure covers the calculated system pressure.", required, actual }];
       return [{ status: "fail", message: "The supply cannot deliver the pressure the hydraulic calculation needs.", required, actual, recommendation: "Add or upsize a fire pump (DS 3-7) or reduce system friction loss." }];
+    },
+  },
+  {
+    id: "hydraulic-demand",
+    title: "Supply pressure meets the calculated demand",
+    dataSheet: "3-26",
+    category: "Water supply",
+    severity: "critical",
+    run(m) {
+      const results = calculateBuilding(m);
+      if (!results.length)
+        return [{ status: "unknown", message: "No sprinklered area has a design the demand can be calculated from (density, area and coverage per sprinkler, or number of sprinklers and pressure).", missing: ["areas[].sprinkler.designDensity_gpm_ft2", "areas[].sprinkler.maxCoveragePerSprinkler_ft2"] }];
+      const w = m.waterSupply;
+      const n = needs({ "waterSupply.staticPressure_psi": w.staticPressure_psi, "waterSupply.residualPressure_psi": w.residualPressure_psi, "waterSupply.availableFlow_gpm": w.availableFlow_gpm });
+      if (n) return [n];
+      return results.map((r): Result => {
+        const required = `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (${r.sprinklers} sprinklers on ${r.branchLines} lines + ${r.hose_gpm} gpm hose)`;
+        const actual = `${fmt(r.available_psi!, 1)} psi available at that flow`;
+        const how = `Estimated: end sprinkler ${fmt(r.endPressure_psi, 1)} psi / ${fmt(r.endFlow_gpm, 1)} gpm; assumes ${r.assumptions.join("; ")}.`;
+        if (r.margin_psi! >= 0)
+          return { status: r.margin_psi! < 5 ? "warning" : "pass", location: r.areaName, message: r.margin_psi! < 5 ? `Supply only just meets the demand (${fmt(r.margin_psi!, 1)} psi to spare). ${how}` : `Supply exceeds the demand by ${fmt(r.margin_psi!, 1)} psi. ${how}`, required, actual, recommendation: r.margin_psi! < 5 ? "Get a full hydraulic calculation; a small margin can disappear with real pipe routing." : undefined };
+        return {
+          status: "fail",
+          location: r.areaName,
+          message: `Supply is ${fmt(-r.margin_psi!, 1)} psi short. ${how}`,
+          required,
+          actual,
+          recommendation: "Add or upsize a fire pump (DS 3-7), enlarge the feed main or cross main, or reduce the design demand; confirm with a full calculation.",
+        };
+      });
+    },
+  },
+  {
+    id: "tank-capacity",
+    title: "Tank holds the demand for the full duration",
+    dataSheet: "3-2",
+    category: "Water supply",
+    severity: "high",
+    run(m) {
+      const w = m.waterSupply;
+      if (w.tankCapacity_gal === null) return [];
+      const results = calculateBuilding(m);
+      const cats = m.areas.map((a) => a.hazardCategory).filter((c): c is "HC-1" | "HC-2" | "HC-3" => !!c);
+      const duration = w.duration_min ?? (cats.length ? Math.max(...cats.map((c) => NONSTORAGE_DEMAND[c].duration_min)) : null);
+      if (!results.length || duration === null) return [{ status: "unknown", message: "The demand or duration is not known, so the tank can't be sized.", missing: ["waterSupply.duration_min"] }];
+      const flow = Math.max(...results.map((r) => r.totalFlow_gpm));
+      const need = Math.ceil(flow * duration);
+      const required = `≥ ${fmt(need)} gal (${fmt(flow)} gpm × ${duration} min)`;
+      const actual = `${fmt(w.tankCapacity_gal)} gal`;
+      if (w.tankCapacity_gal >= need) return [{ status: "pass", message: "Tank capacity covers the demand for the required duration.", required, actual }];
+      return [{ status: "fail", message: `Tank is ${fmt(need - w.tankCapacity_gal)} gal short.`, required, actual, recommendation: "Enlarge the tank or add a refill source that counts toward the supply (DS 3-2)." }];
+    },
+  },
+  {
+    id: "fire-pump-capacity",
+    title: "Fire pump covers the demand",
+    dataSheet: "3-7",
+    category: "Water supply",
+    severity: "high",
+    run(m) {
+      const w = m.waterSupply;
+      if (!w.firePumpPresent) return [];
+      const results = calculateBuilding(m);
+      if (!results.length) return [];
+      const n = needs({ "waterSupply.firePumpRatedFlow_gpm": w.firePumpRatedFlow_gpm, "waterSupply.firePumpRatedPressure_psi": w.firePumpRatedPressure_psi });
+      if (n) return [n];
+      const flow = Math.max(...results.map((r) => r.totalFlow_gpm));
+      const max = w.firePumpRatedFlow_gpm! * FIRE_PUMP.maxDemandOverRated;
+      const required = `Demand ≤ ${Math.round(FIRE_PUMP.maxDemandOverRated * 100)}% of rated flow (${fmt(max)} gpm)`;
+      const actual = `${fmt(flow)} gpm demand, ${fmt(w.firePumpRatedFlow_gpm!)} gpm rated`;
+      if (flow <= max) return [{ status: "pass", message: "The demand falls within the pump's operating range.", required, actual }];
+      return [{ status: "fail", message: "The demand is beyond 150% of the pump's rated flow, where its pressure falls off.", required, actual, recommendation: `Use a pump rated for at least ${fmt(Math.ceil(flow / FIRE_PUMP.maxDemandOverRated / 250) * 250)} gpm.` }];
     },
   },
   {

@@ -34,8 +34,9 @@ describe("sample models", () => {
     expect(statusOf(r, "ignitable-liquids")).toEqual(["fail"]);
     expect(statusOf(r, "transformer-separation")).toEqual(["fail"]);
     expect(statusOf(r, "exterior-wall-combustible-insulation")).toEqual(["fail"]);
-    expect(statusOf(r, "water-supply-pressure")).toEqual(["fail"]);
-    expect(statusOf(r, "water-supply-flow")).toEqual(["warning"]);
+    expect(statusOf(r, "water-supply-pressure")).toEqual(["pass"]); // residual + pump; the shortfall shows in hydraulic-demand
+    expect(statusOf(r, "water-supply-flow")).toEqual(["pass"]);
+    expect(r.findings.find((f) => f.ruleId === "hydraulic-demand" && f.location === "Warehouse (racks)")?.status).toBe("fail");
   });
 
   it("passes the compliant office", () => {

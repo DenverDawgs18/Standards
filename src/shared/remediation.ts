@@ -16,6 +16,7 @@ import type { Area, BuildingModel, HazardCategory, Sprinkler } from "./model";
 import { fieldKind, fieldLabel, getPath, setPath, type FieldKind, type Path } from "./paths";
 import { requiredRoofSnow, requiredWindClass } from "./rules/building";
 import { densityDesignAreas, governingDemand } from "./rules/storage-water";
+import { calculateBuilding, supplyPressureAt } from "./hydraulics";
 import type { Finding, Severity } from "./types";
 
 export interface Change {
@@ -70,10 +71,14 @@ export function planFixes(model: BuildingModel): Step[] {
     }
   }
   const rank = (s: Step) => SEVERITY_ORDER.indexOf(s.severity);
-  fixes.sort((a, b) => rank(a) - rank(b));
+  // Water-supply fixes size pumps and tanks from the sprinkler design, so they come after the design fixes.
+  const water = (s: Step) => (WATER_RULES.has(s.ruleId) ? 1 : 0);
+  fixes.sort((a, b) => water(a) - water(b) || rank(a) - rank(b));
   infos.sort((a, b) => rank(a) - rank(b));
   return dedupe([...fixes, ...infos]);
 }
+
+const WATER_RULES = new Set(["water-supply-flow", "water-supply-pressure", "hydraulic-demand", "fire-pump-capacity", "tank-capacity", "water-supply-duration", "fire-pump-approved"]);
 
 /** Apply a list of changes to a model, in order. */
 export function applyChanges(model: BuildingModel, changes: Change[]): BuildingModel {
@@ -278,11 +283,49 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
       notes: ["Confirm with a new flow test and hydraulic calculation (DS 3-7, DS 3-10)."],
     };
   },
-  "water-supply-pressure": ({ m }) => ({
-    action: `Boost residual pressure to ${m.waterSupply.requiredSystemPressure_psi} psi with an FM Approved fire pump.`,
-    changes: [set("waterSupply.residualPressure_psi", m.waterSupply.requiredSystemPressure_psi), set("waterSupply.firePumpPresent", true), set("waterSupply.firePumpFmApproved", true)],
-    notes: ["Size the pump from the hydraulic calculation (DS 3-7)."],
-  }),
+  "water-supply-pressure": ({ m }) => {
+    const w = m.waterSupply;
+    const boost = Math.ceil((w.requiredSystemPressure_psi! - w.residualPressure_psi! + 10) / 5) * 5;
+    return {
+      action: `${w.firePumpPresent ? "Upsize the fire pump" : "Add an FM Approved fire pump"} to boost pressure by at least ${boost} psi.`,
+      changes: [
+        set("waterSupply.firePumpPresent", true),
+        set("waterSupply.firePumpFmApproved", true),
+        set("waterSupply.firePumpRatedPressure_psi", Math.max(w.firePumpRatedPressure_psi ?? 0, boost)),
+      ],
+      notes: ["Includes a 10 psi margin. Size the pump flow from the hydraulic calculation (DS 3-7)."],
+    };
+  },
+  "hydraulic-demand": ({ m, f }) => {
+    if (f.status !== "fail") return null;
+    const r = calculateBuilding(m).find((x) => x.areaName === f.location);
+    if (!r) return null;
+    const city = supplyPressureAt({ ...m.waterSupply, firePumpPresent: false }, r.totalFlow_gpm) ?? 0;
+    const ratedFlow = Math.max(m.waterSupply.firePumpRatedFlow_gpm ?? 0, Math.ceil(r.totalFlow_gpm / 250) * 250);
+    const ratedPressure = Math.max(m.waterSupply.firePumpRatedPressure_psi ?? 0, Math.ceil((r.requiredPressure_psi - city + 10) / 5) * 5);
+    return {
+      action: `${m.waterSupply.firePumpPresent ? "Upsize the" : "Add an FM Approved"} fire pump to ${ratedFlow} gpm at ${ratedPressure} psi.`,
+      changes: [
+        set("waterSupply.firePumpPresent", true),
+        set("waterSupply.firePumpFmApproved", true),
+        set("waterSupply.firePumpRatedFlow_gpm", ratedFlow),
+        set("waterSupply.firePumpRatedPressure_psi", ratedPressure),
+        set("waterSupply.requiredSystemPressure_psi", r.requiredPressure_psi),
+      ],
+      notes: [`Sized for ${r.areaName}: ${r.totalFlow_gpm} gpm at ${r.requiredPressure_psi} psi with a 10 psi margin over the city supply. Larger pipe can reduce the pressure needed instead.`, "Confirm with a full hydraulic calculation (DS 3-7)."],
+    };
+  },
+  "fire-pump-capacity": ({ m }) => {
+    const flow = Math.max(...calculateBuilding(m).map((r) => r.totalFlow_gpm));
+    const rated = Math.ceil(flow / 250) * 250;
+    return { action: `Use a fire pump rated for ${rated} gpm.`, changes: [set("waterSupply.firePumpRatedFlow_gpm", rated)] };
+  },
+  "tank-capacity": ({ m }) => {
+    const flow = Math.max(...calculateBuilding(m).map((r) => r.totalFlow_gpm));
+    const duration = m.waterSupply.duration_min ?? 60;
+    const need = Math.ceil((flow * duration) / 1000) * 1000;
+    return { action: `Enlarge the tank to ${need.toLocaleString("en-US")} gal.`, changes: [set("waterSupply.tankCapacity_gal", need)] };
+  },
   "water-supply-duration": ({ m }) => {
     const req = Math.max(...m.areas.map((a) => (a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory].duration_min : 0)));
     return { action: `Provide at least ${req} minutes of water, for example with a suction tank.`, changes: [set("waterSupply.duration_min", req)] };

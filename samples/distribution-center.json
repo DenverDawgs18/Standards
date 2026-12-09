@@ -12,7 +12,11 @@
   "construction": {
     "stories": 1,
     "roofHeight_ft": 42,
-    "exteriorWalls": { "material": "insulated-metal-panel", "combustibleInsulation": true, "fmApproved": false },
+    "exteriorWalls": {
+      "material": "insulated-metal-panel",
+      "combustibleInsulation": true,
+      "fmApproved": false
+    },
     "roof": {
       "deckType": "steel",
       "fmApprovedAssembly": true,
@@ -21,7 +25,10 @@
       "designSnowLoad_psf": 20,
       "combustibleInsulation": true
     },
-    "concealedSpaces": { "combustible": false, "sprinklered": null }
+    "concealedSpaces": {
+      "combustible": false,
+      "sprinklered": null
+    }
   },
   "areas": [
     {
@@ -42,9 +49,16 @@
         "maxCoveragePerSprinkler_ft2": 100,
         "designDensity_gpm_ft2": null,
         "designArea_ft2": null,
-        "deflectorToTopOfStorage_ft": 2
+        "deflectorToTopOfStorage_ft": 2,
+        "designSprinklerCount": 12,
+        "designPressure_psi": 40
       },
-      "storage": { "arrangement": "rack", "height_ft": 35, "commodity": "cartoned-unexpanded-plastic", "inRackSprinklers": false },
+      "storage": {
+        "arrangement": "rack",
+        "height_ft": 35,
+        "commodity": "cartoned-unexpanded-plastic",
+        "inRackSprinklers": false
+      },
       "ignitableLiquids": null,
       "smokeDetection": false
     },
@@ -93,7 +107,12 @@
         "deflectorToTopOfStorage_ft": null
       },
       "storage": null,
-      "ignitableLiquids": { "quantity_gal": 400, "cutoffRoom": false, "cutoffRating_hr": null, "spillContainment": false },
+      "ignitableLiquids": {
+        "quantity_gal": 400,
+        "cutoffRoom": false,
+        "cutoffRating_hr": null,
+        "spillContainment": false
+      },
       "smokeDetection": false
     },
     {
@@ -115,21 +134,39 @@
       "id": "fw-1",
       "name": "Warehouse / office fire wall",
       "rating_hr": 3,
-      "separates": ["wh", "office"],
+      "separates": [
+        "wh",
+        "office"
+      ],
       "openings": [
-        { "id": "D-104", "type": "door", "rating_hr": 3 },
-        { "id": "D-105", "type": "door", "rating_hr": 1.5 },
-        { "id": "P-1", "type": "penetration", "rating_hr": null }
+        {
+          "id": "D-104",
+          "type": "door",
+          "rating_hr": 3
+        },
+        {
+          "id": "D-105",
+          "type": "door",
+          "rating_hr": 1.5
+        },
+        {
+          "id": "P-1",
+          "type": "penetration",
+          "rating_hr": null
+        }
       ]
     }
   ],
   "waterSupply": {
-    "availableFlow_gpm": 2400,
-    "residualPressure_psi": 72,
+    "staticPressure_psi": 80,
+    "availableFlow_gpm": 2000,
+    "residualPressure_psi": 60,
     "requiredSystemPressure_psi": 88,
     "duration_min": 60,
     "firePumpPresent": true,
-    "firePumpFmApproved": true
+    "firePumpFmApproved": true,
+    "firePumpRatedFlow_gpm": 1000,
+    "firePumpRatedPressure_psi": 50
   },
   "systems": {
     "controlValvesSupervised": false,
@@ -142,8 +179,17 @@
     "smokeVentOperatingTemp_F": 165,
     "extinguisherMaxTravel_ft": 70
   },
-  "criticalEquipment": { "lowestElevation_ft": 410.5 },
+  "criticalEquipment": {
+    "lowestElevation_ft": 410.5
+  },
   "transformers": [
-    { "id": "tx-1", "name": "Utility pad-mount transformer", "fluid": "mineral-oil", "volume_gal": 650, "distanceToBuilding_ft": 12, "adjacentWall": "noncombustible" }
+    {
+      "id": "tx-1",
+      "name": "Utility pad-mount transformer",
+      "fluid": "mineral-oil",
+      "volume_gal": 650,
+      "distanceToBuilding_ft": 12,
+      "adjacentWall": "noncombustible"
+    }
   ]
 }

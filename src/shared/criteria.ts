@@ -23,6 +23,7 @@ export interface CriteriaSource {
 export const SOURCES = {
   "1-2": { dataSheet: "1-2", title: "Earthquakes", edition: "not confirmed", confirmed: false },
   "1-10": { dataSheet: "1-10", title: "Smoke and Heat Venting in Sprinklered Buildings", edition: "not confirmed", confirmed: false },
+  "1-15": { dataSheet: "1-15", title: "Roof-Mounted Solar Photovoltaic Panels", edition: "not confirmed", confirmed: false },
   "1-12": { dataSheet: "1-12", title: "Ceilings and Concealed Spaces", edition: "not confirmed", confirmed: false },
   "1-23": { dataSheet: "1-23", title: "Protection of Openings in Fire Subdivisions", edition: "not confirmed", confirmed: false },
   "1-28": { dataSheet: "1-28", title: "Wind Design", edition: "not confirmed", confirmed: false },
@@ -34,6 +35,7 @@ export const SOURCES = {
   "2-0": { dataSheet: "2-0", title: "Installation Guidelines for Automatic Sprinklers", edition: "not confirmed", confirmed: false },
   "2-8": { dataSheet: "2-8", title: "Earthquake Protection for Water-Based Fire Protection Systems", edition: "not confirmed", confirmed: false },
   "2-81": { dataSheet: "2-81", title: "Fire Safety Inspections and Sprinkler System Maintenance", edition: "not confirmed", confirmed: false },
+  "3-2": { dataSheet: "3-2", title: "Water Tanks for Fire Protection", edition: "not confirmed", confirmed: false },
   "3-7": { dataSheet: "3-7", title: "Fire Protection Pumps", edition: "not confirmed", confirmed: false },
   "3-26": {
     dataSheet: "3-26",
@@ -51,8 +53,10 @@ export const SOURCES = {
     note: "Mineral-oil volume tiers (<500 gal, 500–5,000 gal, >5,000 gal) match published summaries; distances by wall construction must be confirmed.",
   },
   "5-32": { dataSheet: "5-32", title: "Data Centers and Related Facilities", edition: "not confirmed", confirmed: false },
+  "5-33": { dataSheet: "5-33", title: "Lithium-Ion Battery Energy Storage Systems", edition: "not confirmed", confirmed: false },
   "5-40": { dataSheet: "5-40", title: "Fire Alarm Systems", edition: "not confirmed", confirmed: false },
   "7-29": { dataSheet: "7-29", title: "Ignitable Liquid Storage in Portable Containers", edition: "not confirmed", confirmed: false },
+  "8-1": { dataSheet: "8-1", title: "Commodity Classification (incl. lithium-ion batteries in storage)", edition: "not confirmed", confirmed: false },
   "8-9": { dataSheet: "8-9", title: "Storage of Class 1, 2, 3, 4 and Plastic Commodities", edition: "not confirmed", confirmed: false },
 } satisfies Record<string, CriteriaSource>;
 
@@ -138,3 +142,52 @@ export const MIN_HAZARD_BY_OCCUPANCY: Partial<Record<string, "HC-1" | "HC-2" | "
   warehouse: "HC-2",
   "ignitable-liquid-storage": "HC-3",
 };
+
+/**
+ * Assumptions for the simplified hydraulic calculation (hydraulics.ts).
+ * Pipe sizes come from common practice; real systems need a full calculation.
+ */
+export const HYDRAULICS = {
+  /** Minimum pressure at the end sprinkler of a density/area design (DS 2-0 / 3-26). */
+  minEndPressure_psi: 7,
+  /** Hazen-Williams C: wet steel pipe and dry/preaction systems. */
+  cWet: 120,
+  cDry: 100,
+  /** Multiplier on pipe length for fittings on branch lines and cross mains. */
+  fittingFactor: 1.2,
+  /** Equivalent length of feed main from supply connection to the cross main, incl. fittings. */
+  feedMainLength_ft: 150,
+  /** Alarm/check valve and backflow preventer losses. */
+  valveAllowance_psi: 10,
+  /** Velocity limits used to size assumed pipe (ft/s). */
+  maxVelocityBranch_fps: 20,
+  maxVelocityMain_fps: 15,
+  /** Hose allowances for storage designs (DS 8-9 typical values). */
+  hoseStorage_gpm: 500,
+  hoseEsfr_gpm: 250,
+};
+
+/**
+ * DS 2-0: obstructions to sprinkler discharge (the same geometry NFPA 13 uses).
+ * Keep sprinklers horizontally clear of narrow obstructions by 3× the
+ * obstruction's width, up to 2 ft (ESFR: at least 1 ft from columns), and
+ * provide sprinklers below obstructions wider than 4 ft.
+ */
+export const OBSTRUCTION = {
+  clearanceFactor: 3,
+  maxClearance_ft: 2,
+  esfrColumnClearance_ft: 1,
+  wideObstruction_ft: 4,
+};
+
+/** Ceiling slope limits: ESFR on ceilings up to 2 in 12; spacing measured along the slope. */
+export const SLOPE = { esfrMax_deg: (Math.atan(2 / 12) * 180) / Math.PI };
+
+/** DS 8-9: in-rack sprinkler levels. */
+export const IN_RACK = { maxVerticalSpacing_ft: 10 };
+
+/** DS 5-33: indoor lithium-ion energy storage rooms. */
+export const LITHIUM_ION = { essCutoff_hr: 2 };
+
+/** DS 3-7: a fire pump should meet the demand within 150% of its rated flow. */
+export const FIRE_PUMP = { maxDemandOverRated: 1.5, pressureAt150: 0.65 };
