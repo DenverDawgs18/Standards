@@ -7,7 +7,7 @@ import type { Category, Finding, Report, Severity, Status } from "../../shared/t
 import type { LoadedModel } from "../App";
 import { STANDALONE, copyText } from "../env";
 import { PlanView } from "./PlanView";
-import { saveVersion } from "../projects";
+import { saveVersion, sharedLinks, syncProject } from "../projects";
 import { findingsCsv, findingsTsv, findingsXlsx } from "../../shared/exporters/findings";
 
 export const STATUS_META: Record<Status, { label: string; icon: string; cls: string }> = {
@@ -77,8 +77,16 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
           </button>
           <button
             className="btn"
-            onClick={() => {
-              setCopied(saveVersion(loaded.model, loaded.source, "", loaded.ifcText) ?? "Saved — find it under Import › Saved projects");
+            onClick={async () => {
+              const err = saveVersion(loaded.model, loaded.source, "", loaded.ifcText);
+              if (err) return setCopied(err);
+              if (!sharedLinks()[loaded.model.name]?.editKey) return setCopied("Saved — find it under Import › Saved projects");
+              setCopied("Saved — uploading to the shared link…");
+              try {
+                setCopied((await syncProject(loaded.model.name)) ?? "Saved and uploaded to the shared link");
+              } catch (e) {
+                setCopied(`Saved here, but not uploaded: ${(e as Error).message} Use Sync under Saved projects.`);
+              }
             }}
           >
             Save version

@@ -347,3 +347,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .change p { margin: 10px 0 4px; }
 .change ul { margin-top: 0; }
 .criteria-foot { margin-top: 16px; }
+
+.project-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.project-head h4 { margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.share-badge { font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good-text); }
+.share-badge.view { background: transparent; border: 1px solid currentColor; color: var(--unknown-text); }

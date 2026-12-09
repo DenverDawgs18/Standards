@@ -4,3 +4,4 @@ dist-standalone
 .git
 *.log
 .env
+data

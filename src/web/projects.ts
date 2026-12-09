@@ -62,3 +62,117 @@ export function deleteVersion(project: string, id: string): string | null {
     .filter((p) => p.versions.length);
   return write(projects);
 }
+
+// ---------- shared projects (server) ----------
+
+export interface SharedLink {
+  id: string;
+  /** Present when this browser may add and delete versions. */
+  editKey?: string;
+}
+type SharedMap = Record<string, SharedLink>;
+const SHARED_KEY = "fm-standards-checker.shared";
+
+export function sharedLinks(): SharedMap {
+  try {
+    return JSON.parse(localStorage.getItem(SHARED_KEY) ?? "{}") as SharedMap;
+  } catch {
+    return {};
+  }
+}
+function setSharedLink(project: string, link: SharedLink | null) {
+  const m = sharedLinks();
+  if (link) m[project] = link;
+  else delete m[project];
+  try {
+    localStorage.setItem(SHARED_KEY, JSON.stringify(m));
+  } catch {
+    /* private mode: the link still works, it just isn't remembered */
+  }
+}
+
+export function shareUrl(link: SharedLink, edit: boolean): string {
+  const base = `${location.origin}${location.pathname}?shared=${link.id}`;
+  // The key goes after # so it is never sent to the server in request logs.
+  return edit && link.editKey ? `${base}#edit=${link.editKey}` : base;
+}
+
+interface ServerProject {
+  id: string;
+  name: string;
+  updated: string;
+  versions: Version[];
+  editKey?: string;
+}
+
+async function api<T>(url: string, init: RequestInit & { key?: string } = {}): Promise<T> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (init.key) headers["x-edit-key"] = init.key;
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, headers });
+  } catch {
+    throw new Error("Couldn't reach the server. Check your connection and try again.");
+  }
+  if (res.status === 204) return undefined as T;
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `The server said ${res.status}.`);
+  return body;
+}
+
+/** Replace the local copy of a project with the server's versions. */
+function storeLocal(name: string, versions: Version[]): string | null {
+  const projects = listProjects().filter((p) => p.name !== name);
+  projects.unshift({ name, versions: versions.map((v) => ({ ...v, model: normalizeModel(v.model).model })) });
+  return write(projects);
+}
+
+/** Upload a saved project and return its link (with edit key). */
+export async function shareProject(name: string): Promise<SharedLink> {
+  const p = listProjects().find((x) => x.name === name);
+  if (!p) throw new Error("That project isn't saved in this browser.");
+  const r = await api<ServerProject>("/api/shared", { method: "POST", body: JSON.stringify({ name, versions: p.versions }) });
+  const link = { id: r.id, editKey: r.editKey };
+  setSharedLink(name, link);
+  return link;
+}
+
+/** Push local versions the server lacks, then pull the server's list. */
+export async function syncProject(name: string): Promise<string | null> {
+  const link = sharedLinks()[name];
+  if (!link) return null;
+  const local = listProjects().find((p) => p.name === name)?.versions ?? [];
+  let r = await api<ServerProject>(`/api/shared/${link.id}`);
+  if (link.editKey) {
+    const have = new Set(r.versions.map((v) => v.id));
+    const missing = local.filter((v) => !have.has(v.id));
+    if (missing.length) r = await api<ServerProject>(`/api/shared/${link.id}/versions`, { method: "POST", key: link.editKey, body: JSON.stringify({ versions: missing }) });
+  }
+  return storeLocal(name, r.versions);
+}
+
+/** Open a link: copy the shared project into this browser and remember the link. */
+export async function openShared(id: string, editKey?: string): Promise<{ name: string; error: string | null }> {
+  const r = await api<ServerProject>(`/api/shared/${encodeURIComponent(id)}`);
+  const existing = Object.entries(sharedLinks()).find(([, l]) => l.id === id);
+  // Don't overwrite an unrelated local project that happens to share the name.
+  let name = existing?.[0] ?? r.name;
+  if (!existing && listProjects().some((p) => p.name === name)) name = `${r.name} (shared)`;
+  setSharedLink(name, { id, editKey: editKey ?? existing?.[1].editKey });
+  return { name, error: storeLocal(name, r.versions) };
+}
+
+export async function deleteSharedVersion(name: string, versionId: string): Promise<void> {
+  const link = sharedLinks()[name];
+  if (link?.editKey) await api(`/api/shared/${link.id}/versions/${encodeURIComponent(versionId)}`, { method: "DELETE", key: link.editKey });
+}
+
+export async function stopSharing(name: string): Promise<void> {
+  const link = sharedLinks()[name];
+  if (link?.editKey) await api(`/api/shared/${link.id}`, { method: "DELETE", key: link.editKey });
+  setSharedLink(name, null);
+}
+
+export function forgetShared(name: string) {
+  setSharedLink(name, null);
+}

@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { listProjects, openShared } from "./projects";
+import { STANDALONE } from "./env";
 import { evaluate } from "../shared/engine";
 import type { BuildingModel } from "../shared/model";
 import { Dashboard } from "./components/Dashboard";
@@ -31,6 +33,28 @@ export function App() {
     setLoaded(l);
     setView("dashboard");
   };
+
+  // A shared link (?shared=ID, with #edit=KEY for the edit link) copies that project into this browser.
+  const [linkError, setLinkError] = useState<string | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("shared");
+    if (!id || STANDALONE) return;
+    const key = new URLSearchParams(location.hash.slice(1)).get("edit") ?? undefined;
+    history.replaceState(null, "", location.pathname);
+    openShared(id, key)
+      .then(({ name, error }) => {
+        const v = listProjects().find((p) => p.name === name)?.versions.at(-1);
+        if (!v) return setLinkError(error ?? `“${name}” has no saved versions yet.`);
+        onLoaded({
+          model: v.model,
+          source: `${v.label} (shared project “${name}”)`,
+          notes: [`Opened from a ${key ? "shared edit" : "shared view-only"} link. All its versions are under Import › Saved projects.${error ? ` ${error}` : ""}`],
+          ifcText: v.ifcText,
+        });
+      })
+      .catch((e: Error) => setLinkError(`Couldn't open the shared link: ${e.message}`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="app">
@@ -65,6 +89,11 @@ export function App() {
       </header>
 
       <main>
+        {linkError && view === "import" && (
+          <p className="error" role="alert">
+            {linkError}
+          </p>
+        )}
         {view === "import" && <ImportPanel onLoaded={onLoaded} />}
         {view === "dashboard" && report && loaded && (
           <Dashboard report={report} loaded={loaded} onEditModel={() => setView("model")} onFixPlan={() => setView("fix")} />

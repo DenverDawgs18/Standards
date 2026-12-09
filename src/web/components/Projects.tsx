@@ -4,7 +4,19 @@ import { evaluate } from "../../shared/engine";
 import { describePath, diffPaths } from "../../shared/paths";
 import type { Finding } from "../../shared/types";
 import type { LoadedModel } from "../App";
-import { deleteVersion, listProjects, type Version } from "../projects";
+import { STANDALONE, copyText } from "../env";
+import {
+  deleteSharedVersion,
+  deleteVersion,
+  forgetShared,
+  listProjects,
+  shareProject,
+  shareUrl,
+  sharedLinks,
+  stopSharing,
+  syncProject,
+  type Version,
+} from "../projects";
 import { STATUS_META } from "./Dashboard";
 
 /** Saved projects and their versions, with a side-by-side compare of any two. */
@@ -12,7 +24,34 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
   const [projects, setProjects] = useState(listProjects);
   const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [links, setLinks] = useState(sharedLinks);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<Record<string, string>>({});
   if (!projects.length) return null;
+  const copyLink = async (name: string, edit: boolean, done: string) => {
+    const ok = await copyText(shareUrl(links[name], edit));
+    setNote((n) => ({ ...n, [name]: ok ? done : "Copy blocked by the browser." }));
+  };
+
+  const refresh = () => {
+    setProjects(listProjects());
+    setLinks(sharedLinks());
+  };
+  const run = async (name: string, what: string, f: () => Promise<string | null | void>) => {
+    setBusy(name);
+    setError(null);
+    try {
+      const err = await f();
+      if (err) setError(err);
+      else setNote((n) => ({ ...n, [name]: what }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+      refresh();
+    }
+  };
+
 
   const all = projects.flatMap((p) => p.versions);
   const pair = picked.map((id) => all.find((v) => v.id === id)).filter((v): v is Version => !!v);
@@ -21,11 +60,69 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
   return (
     <div className="projects">
       <h3 className="section-title">Saved projects</h3>
-      <p className="muted small">Saved in this browser only. Tick two versions to compare them.</p>
+      <p className="muted small">
+        Saved in this browser. {STANDALONE ? "" : "Share a project to open it on another computer or send it to a colleague. "}Tick two versions to compare them.
+      </p>
       {error && <p className="error" role="alert">{error}</p>}
       {projects.map((p) => (
         <div key={p.name} className="card project">
-          <h4>{p.name}</h4>
+          <div className="project-head">
+            <h4>
+              {p.name}
+              {links[p.name] && <span className={`share-badge ${links[p.name].editKey ? "edit" : "view"}`}>{links[p.name].editKey ? "Shared" : "Shared · view only"}</span>}
+            </h4>
+            {!STANDALONE && (
+              <span className="version-actions">
+                {!links[p.name] ? (
+                  <button
+                    className="btn small"
+                    disabled={busy === p.name}
+                    title="Upload this project's versions and get a link"
+                    onClick={() => run(p.name, "Shared. Copy the edit link for your team, or the view link for anyone who should only look.", async () => void (await shareProject(p.name)))}
+                  >
+                    Share
+                  </button>
+                ) : (
+                  <>
+                    <button className="btn small" disabled={busy === p.name} onClick={() => run(p.name, "Up to date with the shared link.", () => syncProject(p.name))}>
+                      {busy === p.name ? "Syncing…" : "Sync"}
+                    </button>
+                    <button
+                      className="btn small"
+                      onClick={() => copyLink(p.name, false, "View link copied.")}
+                    >
+                      Copy view link
+                    </button>
+                    {links[p.name].editKey && (
+                      <button
+                        className="btn small"
+                        title="Anyone with this link can add and delete versions"
+                        onClick={() => copyLink(p.name, true, "Edit link copied — anyone with it can add and delete versions.")}
+                      >
+                        Copy edit link
+                      </button>
+                    )}
+                    <button
+                      className="btn small ghost"
+                      onClick={() =>
+                        links[p.name].editKey
+                          ? confirm(`Stop sharing “${p.name}”? Its links stop working for everyone. Your copy in this browser stays.`) &&
+                            run(p.name, "No longer shared.", () => stopSharing(p.name))
+                          : (forgetShared(p.name), refresh())
+                      }
+                    >
+                      {links[p.name].editKey ? "Stop sharing" : "Unlink"}
+                    </button>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+          {note[p.name] && (
+            <p className="small muted" role="status">
+              {note[p.name]}
+            </p>
+          )}
           <ul className="versions">
             {[...p.versions].reverse().map((v) => {
               const r = evaluate(v.model);
@@ -45,9 +142,16 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
                     <button
                       className="btn small ghost"
                       onClick={() => {
-                        setError(deleteVersion(p.name, v.id));
                         setPicked((cur) => cur.filter((x) => x !== v.id));
-                        setProjects(listProjects());
+                        if (!links[p.name]?.editKey) {
+                          setError(deleteVersion(p.name, v.id));
+                          return refresh();
+                        }
+                        // Shared: delete on the server first so the next sync doesn't bring it back.
+                        run(p.name, "Version deleted here and on the shared link.", async () => {
+                          await deleteSharedVersion(p.name, v.id);
+                          return deleteVersion(p.name, v.id);
+                        });
                       }}
                     >
                       Delete
