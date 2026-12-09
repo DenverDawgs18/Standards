@@ -8,6 +8,7 @@ import type { LoadedModel } from "../App";
 import { STANDALONE, copyText } from "../env";
 import { PlanView } from "./PlanView";
 import { saveVersion } from "../projects";
+import { findingsCsv, findingsTsv, findingsXlsx } from "../../shared/exporters/findings";
 
 export const STATUS_META: Record<Status, { label: string; icon: string; cls: string }> = {
   fail: { label: "Fails", icon: "✕", cls: "s-fail" },
@@ -88,8 +89,21 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
           >
             Copy report JSON
           </button>
+          <button
+            className="btn"
+            title="Copies the findings as a table you can paste into Excel or Google Sheets"
+            onClick={async () => setCopied((await copyText(findingsTsv(report))) ? "Findings copied — paste into a spreadsheet" : "Copy blocked by the browser")}
+          >
+            Copy findings table
+          </button>
           {!STANDALONE && (
             <>
+              <button className="btn" onClick={() => download(findingsXlsx(report), "xlsx", report)} title="Findings with owner, due date and status columns for tracking fixes">
+                Findings (Excel)
+              </button>
+              <button className="btn" onClick={() => download(findingsCsv(report), "csv", report)}>
+                Findings (CSV)
+              </button>
               <button className="btn" onClick={() => downloadReport(report)}>
                 Export report
               </button>
@@ -375,6 +389,17 @@ function groupBySheet(findings: Finding[]): [string, Record<Status, number>][] {
   }
   const key = (s: string) => s.split("-").map((n) => n.padStart(3, "0")).join("-");
   return [...m.entries()].sort((a, b) => key(a[0]).localeCompare(key(b[0])));
+}
+
+const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", csv: "text/csv;charset=utf-8" } as const;
+
+function download(data: Uint8Array | string, ext: keyof typeof MIME, report: Report) {
+  const blob = new Blob([data as BlobPart], { type: MIME[ext] });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `fm-findings-${report.buildingName.replace(/[^\w-]+/g, "-").toLowerCase()}.${ext}`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function downloadReport(report: Report) {
