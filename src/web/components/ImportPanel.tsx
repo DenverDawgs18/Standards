@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { parseIfc } from "../../shared/importers/ifc";
 import { normalizeModel } from "../../shared/model";
 import type { LoadedModel } from "../App";
+import { Projects } from "./Projects";
 import distributionCenter from "../../../samples/distribution-center.json?raw";
 import officeCompliant from "../../../samples/office-compliant.json?raw";
 import smallPlant from "../../../samples/small-plant.ifc?raw";
@@ -120,6 +121,8 @@ export function ImportPanel({ onLoaded }: { onLoaded: (l: LoadedModel) => void }
           </button>
         ))}
       </div>
+
+      <Projects onLoaded={onLoaded} />
     </section>
   );
 }

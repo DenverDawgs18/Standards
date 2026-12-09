@@ -4,6 +4,8 @@ import { SEVERITY_ORDER } from "../../shared/engine";
 import type { Category, Finding, Report, Severity, Status } from "../../shared/types";
 import type { LoadedModel } from "../App";
 import { STANDALONE, copyText } from "../env";
+import { PlanView } from "./PlanView";
+import { saveVersion } from "../projects";
 
 export const STATUS_META: Record<Status, { label: string; icon: string; cls: string }> = {
   fail: { label: "Fails", icon: "✕", cls: "s-fail" },
@@ -24,6 +26,7 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
   const [categoryFilter, setCategoryFilter] = useState<Category | "all">("all");
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
   const [query, setQuery] = useState("");
+  const [room, setRoom] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
   const categories = useMemo(() => groupByCategory(report.findings), [report]);
@@ -34,6 +37,7 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
       (statusFilter === "all" || (statusFilter === "open" ? f.status !== "pass" : f.status === statusFilter)) &&
       (categoryFilter === "all" || f.category === categoryFilter) &&
       (severityFilter === "all" || f.severity === severityFilter) &&
+      (!room || f.location === room) &&
       (!query || `${f.title} ${f.message} ${f.location ?? ""} DS ${f.dataSheet}`.toLowerCase().includes(query.toLowerCase())),
   );
   const v = VERDICT[report.verdict];
@@ -41,6 +45,9 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
 
   return (
     <section className="dashboard">
+      <div className="print-only print-head">
+        <strong>FM Standards Checker report</strong> · {loaded.source} · {new Date().toLocaleDateString()} · score {report.score}%
+      </div>
       <div className={`verdict ${v.cls}`}>
         <span className="verdict-icon" aria-hidden>
           {v.icon}
@@ -67,6 +74,14 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
           </button>
           <button
             className="btn"
+            onClick={() => {
+              setCopied(saveVersion(loaded.model, loaded.source, "", loaded.ifcText) ?? "Saved — find it under Import › Saved projects");
+            }}
+          >
+            Save version
+          </button>
+          <button
+            className="btn"
             onClick={async () => setCopied((await copyText(JSON.stringify(report, null, 2))) ? "Report copied" : "Copy blocked by the browser")}
           >
             Copy report JSON
@@ -76,8 +91,8 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
               <button className="btn" onClick={() => downloadReport(report)}>
                 Export report
               </button>
-              <button className="btn" onClick={() => window.print()}>
-                Print
+              <button className="btn" onClick={() => window.print()} title="Print, or save as PDF from the print dialog">
+                Print / PDF
               </button>
             </>
           )}
@@ -119,6 +134,8 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
           </button>
         ))}
       </div>
+
+      <PlanView model={loaded.model} findings={report.findings} selected={room} onSelect={setRoom} />
 
       <div className="panels">
         <div className="panel">
