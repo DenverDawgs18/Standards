@@ -9,7 +9,7 @@ import path from "node:path";
 const out = path.resolve(process.argv[2] ?? "dist-standalone/fm-standards-checker.html");
 const tmp = mkdtempSync(path.join(tmpdir(), "fm-standalone-"));
 process.env.VITE_STANDALONE = "1";
-await build({ configFile: path.resolve("vite.config.ts"), base: "./", logLevel: "warn", build: { outDir: tmp, emptyOutDir: true, assetsInlineLimit: 100_000_000 } });
+await build({ configFile: path.resolve("vite.config.ts"), base: "./", logLevel: "warn", build: { outDir: tmp, emptyOutDir: true, assetsInlineLimit: 100_000_000, rollupOptions: { output: { inlineDynamicImports: true } } } });
 
 const assets = path.join(tmp, "assets");
 const files = readdirSync(assets);

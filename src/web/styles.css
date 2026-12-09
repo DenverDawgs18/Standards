@@ -306,3 +306,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .field-list { margin: 6px 0 0; padding-left: 18px; max-height: 240px; overflow: auto; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
 .btn.ghost:hover { color: var(--critical-text); }
+.pdf-scale { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pdf-scale p { margin: 0; }
+.pdf-scale-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pdf-scale select { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }

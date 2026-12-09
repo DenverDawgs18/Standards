@@ -545,10 +545,10 @@ export function parseRating(v: unknown): number | null {
   return n > 4 ? n / 60 : n;
 }
 
-function guessOccupancy(label: string): Area["occupancy"] {
+export function guessOccupancy(label: string): Area["occupancy"] {
   const l = label.toLowerCase();
   if (/data ?cent|server|it room/.test(l)) return "data-center";
-  if (/warehouse|storage|rack|distribution/.test(l)) return "warehouse";
+  if (/warehouse|storage|rack|distribution|shipping|receiving|dock/.test(l)) return "warehouse";
   if (/flammable|ignitable|solvent|paint/.test(l)) return "ignitable-liquid-storage";
   if (/electrical|switchgear|transformer/.test(l)) return "electrical-room";
   if (/lab/.test(l)) return "laboratory";
