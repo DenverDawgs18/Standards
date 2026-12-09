@@ -10,6 +10,8 @@ You can give it:
 | **PDF floor plan** (vector `.pdf`) | Rooms from closed outlines (room boundaries, area plans, colour fills), named from the text inside, sized at the drawing scale read from the title block (or worked out from room area labels, or chosen on import). Scanned PDFs have no vectors and can't be read. |
 | **Building model JSON** | The app's own format (`src/shared/model.ts`). Missing keys are treated as unknown. |
 
+The full user guide is in [docs/user-guide.md](docs/user-guide.md) and on the site's **Guide** tab.
+
 Every check returns **Passes**, **Fails**, **Warning**, or **Needs info**. A missing value never gets guessed: the check asks for it.
 
 ## Fix plan

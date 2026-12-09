@@ -3,10 +3,11 @@ import { evaluate } from "../shared/engine";
 import type { BuildingModel } from "../shared/model";
 import { Dashboard } from "./components/Dashboard";
 import { FixPlan } from "./components/FixPlan";
+import { Guide } from "./components/Guide";
 import { ImportPanel } from "./components/ImportPanel";
 import { ModelEditor } from "./components/ModelEditor";
 
-type View = "import" | "dashboard" | "fix" | "model";
+type View = "import" | "dashboard" | "fix" | "model" | "guide";
 
 export interface LoadedModel {
   model: BuildingModel;
@@ -57,6 +58,9 @@ export function App() {
           <Tab id="model" view={view} setView={setView} disabled={!loaded}>
             Model
           </Tab>
+          <Tab id="guide" view={view} setView={setView}>
+            Guide
+          </Tab>
         </nav>
       </header>
 
@@ -77,6 +81,7 @@ export function App() {
             }}
           />
         )}
+        {view === "guide" && <Guide />}
         {view === "model" && loaded && (
           <ModelEditor
             model={loaded.model}
