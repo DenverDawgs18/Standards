@@ -1,3 +1,4 @@
+import { CRITERIA_VERSION } from "../shared/criteria-log";
 import { normalizeModel, type BuildingModel } from "../shared/model";
 
 /** Saved versions of building models, kept in this browser only. */
@@ -9,6 +10,8 @@ export interface Version {
   model: BuildingModel;
   /** Original IFC, when small enough to keep, so exports can still add to it. */
   ifcText?: string;
+  /** Criteria version (criteria-log.ts) in force when saved. */
+  criteria?: string;
 }
 export interface Project {
   name: string;
@@ -48,6 +51,7 @@ export function saveVersion(model: BuildingModel, source: string, label: string,
     source,
     model,
     ifcText: ifcText && ifcText.length <= MAX_IFC_CHARS ? ifcText : undefined,
+    criteria: CRITERIA_VERSION,
   });
   return write(projects);
 }

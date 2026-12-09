@@ -16,7 +16,10 @@ export interface CriteriaSource {
   dataSheet: string;
   title: string;
   edition: string;
+  /** True when the values were checked against the data sheet itself, not a summary. */
   confirmed: boolean;
+  /** Date (YYYY-MM-DD) the values were last checked against that edition. */
+  checked?: string;
   note?: string;
 }
 
@@ -37,6 +40,7 @@ export const SOURCES = {
     title: "Installation Guidelines for Automatic Sprinklers",
     edition: "October 2021, interim revision July 2023",
     confirmed: true,
+    checked: "2026-12-09",
     note: "Spacing tables 2.5.2.1.1 / 2.5.4.1.1, obstruction rules 2.5.2.5 / 2.5.4.5 (Table 2.5.4.5.4.1) and temperature ratings (Table 2.5.1.1) checked against this edition.",
   },
   "2-8": { dataSheet: "2-8", title: "Earthquake Protection for Water-Based Fire Protection Systems", edition: "not confirmed", confirmed: false },
@@ -48,6 +52,7 @@ export const SOURCES = {
     title: "Fire Protection for Nonstorage Occupancies",
     edition: "April 2019",
     confirmed: true,
+    checked: "2026-12-09",
     note: "Table 2 design densities and areas (wet and dry, by ceiling height up to 100 ft), hose allowances (250/250/500 gpm), 60-minute duration and sprinkler temperature ratings checked against this edition. The K11.2EC / K14.0EC reductions in Table 2 note 2 are not applied.",
   },
   "4-5": { dataSheet: "4-5", title: "Portable Extinguishers", edition: "not confirmed", confirmed: false },
@@ -68,11 +73,27 @@ export const SOURCES = {
     title: "Storage of Class 1, 2, 3, 4 and Plastic Commodities",
     edition: "July 2021",
     confirmed: true,
+    checked: "2026-12-09",
     note: "Ceiling sprinkler spacing (Table 1), 3 ft deflector clearance (2.2.6), hose demand and duration (Table 14) and in-rack vertical increments (Fig. 15) checked against this edition. Commodity- and height-specific ceiling designs (Tables 2–11) are not encoded; take them from the data sheet.",
   },
 } satisfies Record<string, CriteriaSource>;
 
 export type DataSheetId = keyof typeof SOURCES;
+
+/** FM revises data sheets often; re-check a confirmed sheet for a newer edition after this long. */
+export const REVIEW_AFTER_MONTHS = 12;
+
+export type SourceStatus = "current" | "review-due" | "summary";
+
+/** Whether a data sheet's values are confirmed and recently checked, due a re-check, or from summaries. */
+export function sourceStatus(id: string, today = new Date()): SourceStatus {
+  const s = (SOURCES as Record<string, CriteriaSource>)[id];
+  if (!s?.confirmed) return "summary";
+  if (!s.checked) return "review-due";
+  const due = new Date(s.checked);
+  due.setMonth(due.getMonth() + REVIEW_AFTER_MONTHS);
+  return today > due ? "review-due" : "current";
+}
 
 /** DS 3-26 (April 2019) 2.3.1.12–2.3.1.13: hose stream allowance and water supply duration. */
 export const NONSTORAGE_DEMAND = {

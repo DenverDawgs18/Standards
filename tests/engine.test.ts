@@ -4,9 +4,10 @@ import { evaluate } from "../src/shared/engine";
 import { parseIfc, parseRating } from "../src/shared/importers/ifc";
 import { emptyModel, emptyStorage, normalizeModel } from "../src/shared/model";
 import { requiredWindClass } from "../src/shared/rules/building";
-import { inRackMaxIncrement, nonstorageDesign, storageHoseDuration, transformerSeparation } from "../src/shared/criteria";
+import { inRackMaxIncrement, nonstorageDesign, sourceStatus, storageHoseDuration, transformerSeparation } from "../src/shared/criteria";
 import { lowPiledOptions, storageCategory, storageOptions } from "../src/shared/storage-tables";
 import { wallDistances } from "../src/shared/geometry";
+import { CRITERIA_LOG, CRITERIA_VERSION } from "../src/shared/criteria-log";
 
 const load = (f: string) => normalizeModel(JSON.parse(readFileSync(new URL(`../samples/${f}`, import.meta.url), "utf8")));
 const statusOf = (report: ReturnType<typeof evaluate>, ruleId: string, location?: string) =>
@@ -281,5 +282,17 @@ describe("DS 3-26 storage and selection rules, DS 2-0 wall distances", () => {
     // Shifted 3 ft: one side 8 ft from the walls (> 7.5 ft) and corners 11.3 ft away (> 11.25 ft).
     expect(wallDistances(room, grid(2), 15)).toMatchObject({ farRows: 2, farCorners: 1 });
     expect(wallDistances(room, [{ x_ft: 0.2, y_ft: 15 }], 15).tooClose).toBe(1);
+  });
+});
+
+describe("edition tracking", () => {
+  it("flags a confirmed data sheet for a newer-edition check after 12 months", () => {
+    expect(sourceStatus("8-9", new Date("2027-06-01"))).toBe("current");
+    expect(sourceStatus("8-9", new Date("2028-01-01"))).toBe("review-due");
+    expect(sourceStatus("1-28")).toBe("summary");
+  });
+  it("logs every criteria change with a version", () => {
+    expect(CRITERIA_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);
+    expect(CRITERIA_LOG.every((c) => c.details.length > 0)).toBe(true);
   });
 });

@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
-import { SOURCES } from "../../shared/criteria";
+import { SOURCES, sourceStatus } from "../../shared/criteria";
+import { CRITERIA_VERSION } from "../../shared/criteria-log";
+import { editionNote } from "./Sources";
 import { SEVERITY_ORDER } from "../../shared/engine";
 import type { Category, Finding, Report, Severity, Status } from "../../shared/types";
 import type { LoadedModel } from "../App";
@@ -174,6 +176,7 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
                 <tr key={id} className={c.fail ? "row-fail" : ""}>
                   <td>
                     <span className="ds">DS {id}</span> {SOURCES[id as keyof typeof SOURCES]?.title}
+                    {sourceStatus(id) === "review-due" && <span className="src-status src-due"> check edition</span>}
                   </td>
                   <td className="num">{c.fail || ""}</td>
                   <td className="num">{c.warning || ""}</td>
@@ -229,6 +232,15 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
           </ul>
         )}
       </div>
+      <p className="criteria-foot muted small">
+        Criteria version {CRITERIA_VERSION}.{" "}
+        {sheets
+          .map(([id]) => [id, editionNote(id)] as const)
+          .filter(([, e]) => e)
+          .map(([id, e]) => `DS ${id}: ${e}`)
+          .join(" · ")}
+        {sheets.some(([id]) => !editionNote(id)) && " · Other data sheets: values from public summaries (see Guide → Criteria sources)."}
+      </p>
     </section>
   );
 }
@@ -281,7 +293,8 @@ function FindingRow({ f }: { f: Finding }) {
             </p>
           )}
           <p className="muted small">
-            Source: FM Data Sheet {src.dataSheet}, <em>{src.title}</em> — {f.category}.
+            Source: FM Data Sheet {src.dataSheet}, <em>{src.title}</em>
+            {editionNote(f.dataSheet) ? ` (${editionNote(f.dataSheet)})` : ""} — {f.category}.
           </p>
         </div>
       </details>

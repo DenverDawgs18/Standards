@@ -338,3 +338,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   .tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tab { padding: 7px 9px; white-space: nowrap; flex: 0 0 auto; }
 }
+
+/* Criteria sources */
+.src-status { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.src-current { color: var(--good-text); }
+.src-due { color: var(--warning-text); }
+.src-summary { color: var(--ink-2); font-weight: 500; }
+.change p { margin: 10px 0 4px; }
+.change ul { margin-top: 0; }
+.criteria-foot { margin-top: 16px; }

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { CRITERIA_VERSION } from "../../shared/criteria-log";
 import { evaluate } from "../../shared/engine";
 import { describePath, diffPaths } from "../../shared/paths";
 import type { Finding } from "../../shared/types";
@@ -91,6 +92,14 @@ function Compare({ a, b }: { a: Version; b: Version }) {
           </span>
         ))}
       </div>
+      <p className="small muted">
+        Both versions are checked here against the current criteria ({CRITERIA_VERSION}).
+        {[a, b].some((v) => v.criteria !== CRITERIA_VERSION) &&
+          ` ${[a, b]
+            .filter((v) => v.criteria !== CRITERIA_VERSION)
+            .map((v) => `“${v.label}” was saved under ${v.criteria ? `criteria ${v.criteria}` : "earlier criteria"}`)
+            .join("; ")}, so its results then may differ — see Guide → Criteria sources for what changed.`}
+      </p>
       <p className="small">
         {fixed.length} resolved, {broke.length} now failing, {changed.length} changed status in all; {fields.length} model value{fields.length === 1 ? "" : "s"} differ.
       </p>

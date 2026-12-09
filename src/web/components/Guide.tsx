@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import guide from "../../../docs/user-guide.md?raw";
+import { Sources } from "./Sources";
 
 type Block =
   | { kind: "h"; level: number; text: string }
@@ -59,6 +60,9 @@ export function Guide() {
               <a href={`#${slug(s.text)}`}>{s.text}</a>
             </li>
           ))}
+          <li>
+            <a href="#criteria-sources">Criteria sources</a>
+          </li>
         </ul>
       </nav>
       <article className="guide-body card">
@@ -104,6 +108,7 @@ export function Guide() {
             </List>
           );
         })}
+        <Sources />
       </article>
     </section>
   );
