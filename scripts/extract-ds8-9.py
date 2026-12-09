@@ -51,6 +51,10 @@ for pno in range(33, 41):
             for w in ws:
                 if abs(w["top"]-h["top"]) > 2.5: continue
                 m = re.fullmatch(r"(\d+)@(\d+)", w["text"])
+                if not m and re.fullmatch(r"\d+@", w["text"]):
+                    # Cell wrapped onto two lines: "12 @" / "100 (6.9)"
+                    nxt = [v for v in ws if 4 < v["top"] - w["top"] < 14 and abs(v["x0"] - w["x0"]) < 10 and re.match(r"\d+\(", v["text"])]
+                    if nxt: m = re.fullmatch(r"(\d+)@(\d+)", w["text"] + nxt[0]["text"].split("(")[0])
                 if not m: continue
                 cx = (w["x0"]+w["x1"])/2
                 i = min(range(len(xs)), key=lambda j: abs(xs[j]-cx))
