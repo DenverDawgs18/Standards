@@ -59,7 +59,7 @@ The fix plan shows one step at a time, worst problem first. After each answer it
 There are three kinds of step:
 
 - **Proposed fix** — a concrete change that makes a failing check pass, such as a 3-hr door, a Class 1-105 roof or a fire pump, with a before-and-after table.
-- **Sprinkler design** — for an unsprinklered area, or a sprinklered one with no design on file: sprinkler type, system, K-factor, density and spacing, with a layout drawn on the room.
+- **Sprinkler design** — for an unsprinklered area, or a sprinklered one with no design on file: sprinkler type, system, K-factor, density and spacing, with a layout drawn on the room. For rack and solid-piled storage the design comes from the DS 8-9 ceiling tables (see below).
 - **Needs info** — a question for each missing value, with a typed input.
 
 On each step:
@@ -88,9 +88,49 @@ The layout drawing shows the room outline, new sprinklers (filled), existing one
 
 A sprinkler designer must still lay out and hydraulically calculate the real system.
 
+### Storage areas
+
+Storage is checked against three sets of rules, picked by height and area:
+
+| Storage | Rules used |
+| --- | --- |
+| Incidental: up to 200 ft² of Class 1–3 (64 ft² of plastics in HC-2 or HC-3) | The room's nonstorage design (DS 3-26) |
+| Low-piled: up to 10 ft (Class 1–3) or 6 ft (Class 4 and plastics) | DS 3-26 Table 3 |
+| Higher, or height unknown | DS 8-9 ceiling-level tables (Tables 2–11, and 14a/14b for dry systems over 30 ft) |
+
+Commodities follow DS 8-9: Class 1–2, Class 3, Class 4, cartoned unexpanded plastic (CUP), cartoned expanded plastic (CEP), uncartoned unexpanded (UUP) and uncartoned expanded (UEP).
+
+For DS 8-9 storage the check lists every table option for the commodity, arrangement and ceiling height that suits the sprinkler: wet or dry, pendent or upright, quick or standard response, K-factor. An option from a taller ceiling row also counts. The design passes when the number of sprinklers and pressure on file meet one option. The fix plan picks the option with the lowest flow, sets the sprinkler, count, pressure and hose allowance, and lists the alternatives. If a dry system has no option but a wet one does, the fix switches to wet. If no ceiling-only option exists, it adds in-rack sprinklers.
+
+To check a storage area, give the commodity, arrangement (rack or solid-piled), storage height, ceiling height and, for the sprinkler, its orientation, response and K-factor.
+
 ### Water supply
 
-The hydraulic check estimates the flow and pressure each area needs, from its most remote sprinklers back to the riser, plus hose allowance. It compares that with the flow test (static and residual pressure at a flow) and any fire pump. If the supply falls short, the fix sizes a fire pump. Enter the flow test on the Model tab for this check to run.
+The hydraulic check estimates the flow and pressure each area needs, from its most remote sprinklers back to the riser, plus hose allowance. It compares that with the flow test (static and residual pressure at a flow) and any fire pump. Enter the flow test on the Model tab for this check to run.
+
+The estimate assumes pipe sizes, the length of the feed main, fittings, valve losses and pipe roughness. It is shown as a range: the low and high ends come from varying each assumption within typical limits.
+
+| Supply | Result |
+| --- | --- |
+| Above the top of the range | Passes |
+| Within the range | Warning: too close to call; get a full calculation |
+| Below the bottom of the range | Fails |
+
+If the supply falls short, the fix sizes a fire pump to cover the top of the range.
+
+When a sprinkler designer's calculation exists, enter its flow and pressure at the riser on the sprinkler system (`calcFlow_gpm`, `calcPressure_psi`). The check then uses those figures and shows the estimate alongside; it flags a difference of more than 25%.
+
+## Exporting findings
+
+Three buttons on the dashboard export the open findings (fails, warnings and needs info, worst first) for tracking:
+
+| Button | What you get |
+| --- | --- |
+| Findings (Excel) | An .xlsx workbook. The Findings sheet has one row per finding, with the data sheet and edition, location, result, required and actual values, and recommendation, plus blank Owner, Due date, Tracking status and Notes columns. Filters and a frozen header are set. The Summary sheet gives the score and counts. |
+| Findings (CSV) | The same columns as a .csv file. |
+| Copy findings table | The same columns on the clipboard. Paste into Excel or Google Sheets. |
+
+On the hosted copy on claude.ai only **Copy findings table** is available.
 
 ## Exporting the fixed model
 
@@ -116,7 +156,22 @@ The Model tab holds the whole building model as JSON: site, construction, rooms,
 
 To compare two versions, tick both. The comparison shows the score and result counts before and after, every check whose result changed, and the list of changed values.
 
-Versions live in this browser only: they don't follow you to another computer and are lost if you clear site data. Export JSON to keep a copy.
+Versions live in this browser unless you share the project. Clearing site data deletes them. Export JSON to keep a copy.
+
+### Sharing a project
+
+**Share** on a saved project uploads its versions to the server and gives two links:
+
+| Link | Who can do what |
+| --- | --- |
+| Edit link | Open every version, save new versions and delete versions. Send it to your team. |
+| View link | Open and compare versions only. |
+
+Opening a link copies the project into that browser and loads its latest version. With the edit link, **Save version** also uploads the new version. **Sync** fetches versions others have saved and uploads any saved here that the server doesn't have.
+
+**Stop sharing** deletes the project from the server; the links stop working, and every browser keeps its own copy. Anyone with the edit link can add and delete versions, so keep it to your team.
+
+Sharing is on fm-standards-checker.fly.dev only, not the hosted copy on claude.ai.
 
 ### Printing a report
 
@@ -126,7 +181,7 @@ Print / PDF is on fm-standards-checker.fly.dev; the hosted copy on claude.ai doe
 
 ## Checks included
 
-About 33 checks across 24 data sheets. Each finding names its data sheet.
+About 39 checks across 24 data sheets. DS 2-0, 3-26 and 8-9 values were checked against the data sheets themselves (editions under **Criteria sources** at the end of the Guide tab); the rest come from public summaries. Each finding names its data sheet.
 
 | Data sheet | What is checked |
 | --- | --- |
@@ -140,18 +195,18 @@ About 33 checks across 24 data sheets. Each finding names its data sheet.
 | DS 1-40 | Critical equipment sits above the design flood elevation |
 | DS 1-54 | Roof designed for the snow load |
 | DS 1-57 | Combustible wall and roof insulation is in FM Approved assemblies |
-| DS 2-0 | Sprinkler spacing and coverage; ESFR on wet systems only; temperature rating; draft curtains only where ESFR meets other sprinklers |
+| DS 2-0 | Sprinkler spacing and coverage; distance to walls and corners (at least 4 in; at most half the spacing, ¾ in corners); ESFR on wet systems only; temperature rating; draft curtains only where ESFR meets other sprinklers |
 | DS 2-81 | Control valves supervised |
 | DS 3-2 | Tank holds the demand for the required duration |
 | DS 3-7 | Fire pump FM Approved and covering the demand within 150% of rated flow |
-| DS 3-26 | Sprinklers throughout; design density and area by hazard category, ceiling height and wet/dry system (Table 2); sprinkler temperature rating; hazard category suits the occupancy; water supply flow, pressure and duration; hydraulic demand against the supply |
+| DS 3-26 | Sprinklers throughout; design density and area by hazard category, ceiling height and wet/dry system (Table 2), with the extended-coverage reduction; sprinkler type suits the hazard; sprinkler temperature rating; hazard category suits the occupancy; low-piled storage (Table 3); dry system water delivery time; water supply flow, pressure and duration; hydraulic demand against the supply |
 | DS 4-5 | Extinguisher travel distance |
 | DS 5-4 | Outdoor transformer separation from buildings |
 | DS 5-32 | Data centers have sprinklers and smoke detection |
 | DS 5-33, 8-1 | Lithium-ion energy storage cut off (2 hr) and sprinklered; battery storage and charging flagged |
 | DS 5-40 | Waterflow alarm monitored off site |
 | DS 7-29 | Ignitable liquids cut off, contained, and at least HC-3 protection |
-| DS 8-9 | Storage over 5 ft has storage sprinklers; in-rack sprinklers for tall racks, levels within the Fig. 15 increment for the commodity (10–20 ft); hose allowance and duration by number of sprinklers (Table 14); ESFR ceiling height, slope (at most 2 in 12) and clearance to storage |
+| DS 8-9 | Ceiling sprinkler design from Tables 2–11 and 14a/14b by commodity, arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists, levels within the Fig. 15 increment for the commodity; hose allowance and duration (Table 14 or the table's green cells); dry system water delivery time; ESFR slope (at most 2 in 12) and 3 ft clearance to storage |
 
 ## Limits and troubleshooting
 
@@ -163,7 +218,10 @@ About 33 checks across 24 data sheets. Each finding names its data sheet.
 | A layout's room outline is dashed | The room's shape wasn't in the model, so an outline was assumed. Type the real width and length in the step. |
 | An obstruction is listed as a conflict | No grid kept clear of it within the spacing limits. A designer needs to resolve it, for example with an extra sprinkler. |
 | The hydraulic check needs info | Enter the flow test: static pressure, residual pressure and the flow at the residual. |
-| Saved versions are gone | They are stored per browser and are lost when site data is cleared. Keep exported JSON copies. |
+| Saved versions are gone | They are stored per browser and are lost when site data is cleared. Share the project or keep exported JSON copies. |
+| A shared link says the project doesn't exist | The project was unshared. Ask its owner for a new link. |
+| Save version says "not uploaded" | The server couldn't be reached. The version is saved in this browser; press **Sync** later. |
+| Hydraulic check says too close to call | The supply falls within the estimate's range. Get a full hydraulic calculation and enter its flow and pressure. |
 | Export buttons copy instead of download | On the hosted claude.ai copy, paste the text into a .ifc or .json file. |
 
 The site screens a design against the data sheets; it is not a substitute for the full data sheets, a hydraulic calculation by a sprinkler designer, or review by an FM engineer.

@@ -40,8 +40,11 @@ Exports pass IfcOpenShell schema and rule validation. A sprinkler designer must 
 
 - **Floor plan**: rooms on the building plan, coloured by their worst finding; click one to filter the findings.
 - **Hydraulic estimate**: Hazen-Williams from the remote design area back to the riser, compared with the water supply curve (plus any fire pump). It's an estimate for screening, not a substitute for a full calculation.
-- **Print / PDF**: a printable report (save as PDF from the print dialog).
+- **Hydraulic estimate** is shown as a range from varying the piping assumptions (pipe sizes, feed main, fittings, valves, C-factor); a supply inside the range is "too close to call". A designer's calc (`calcFlow_gpm`, `calcPressure_psi`) overrides the estimate.
+- **Findings export**: Excel (.xlsx, written without a library), CSV, or a table on the clipboard, with Owner / Due date / Tracking status / Notes columns.
+- **Print / PDF**: a printable report (save as PDF from the print dialog). The footer names the criteria version and data sheet editions.
 - **Saved versions**: save the model in the browser and compare any two versions — score, which checks changed, and which values changed.
+- **Shared projects**: upload a project's versions to the server for an edit link (add/delete versions) and a view link. Stored as one JSON file per project in `DATA_DIR`; the edit key is kept only as a SHA-256 hash and travels in the URL fragment.
 
 ## Running it
 
@@ -65,6 +68,12 @@ npm test             # rules engine, fix plan, IFC import/export tests
 
 `fly.toml` runs one `shared-cpu-1x` machine that scales to zero: Fly stops it when idle and starts it on the next request, so the first request after a quiet spell takes a few seconds.
 
+Shared projects need a volume, mounted at `/data` (see `[mounts]` in `fly.toml`). Create it once:
+
+```bash
+fly volumes create fm_data --size 1 --region iad
+```
+
 ```bash
 fly deploy --ha=false
 ```
@@ -73,15 +82,15 @@ fly deploy --ha=false
 
 | Data sheet | Check |
 |---|---|
-| DS 2-0 | Sprinkler spacing and coverage per sprinkler; ESFR on wet systems only; temperature rating |
+| DS 2-0 | Sprinkler spacing and coverage per sprinkler; distance to walls and corners; ESFR on wet systems only; temperature rating |
 | DS 2-8 / 1-2 | Sway bracing and flexible couplings in FM earthquake zones |
 | DS 2-81 | Control valve supervision |
-| DS 3-26 | Sprinklers throughout; design density and area by hazard category, ceiling height and wet/dry system (Table 2); sprinkler temperature rating; water supply flow, pressure and duration; hazard category vs. occupancy |
+| DS 3-26 | Sprinklers throughout; design density and area by hazard category, ceiling height and wet/dry system (Table 2) with the extended-coverage reduction; sprinkler type vs. hazard; temperature rating; low-piled storage (Table 3); dry system water delivery time; water supply flow, pressure and duration; hazard category vs. occupancy |
 | DS 3-7 | Fire pump FM Approved and covering the demand within 150% of rated flow |
 | DS 3-2 | Tank holds the demand for the required duration |
 | DS 1-15 | Roof-mounted solar FM Approved on a Class 1 roof |
 | DS 5-33 / 8-1 | Lithium-ion energy storage cut off (2 hr) and sprinklered; battery storage and charging flagged |
-| DS 8-9 | Storage over 5 ft protected with storage sprinklers; in-rack sprinklers for tall ceiling-only racks; in-rack levels within the Fig. 15 increment for the commodity (10–20 ft); hose and duration by number of sprinklers (Table 14); ESFR ceiling height, slope (≤ 2 in 12) and deflector clearance |
+| DS 8-9 | Ceiling-level design from Tables 2–11 and 14a/14b (`src/shared/data/ds8-9-tables.json`, extracted by `scripts/extract-ds8-9.py`) by commodity (Class 1–2, 3, 4, CUP, CEP, UUP, UEP), arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists; in-rack levels within Fig. 15; hose and duration (Table 14); dry delivery time; ESFR slope and deflector clearance |
 | DS 2-0 | Draft curtains only where ESFR meets other sprinkler types |
 | DS 1-12 | Combustible concealed spaces sprinklered |
 | DS 1-23 | Fire wall door/penetration ratings vs. wall rating |
@@ -106,6 +115,9 @@ This tool supports, but does not replace, review by a qualified fire protection 
 ```
 src/shared/model.ts          building model schema (zod)
 src/shared/criteria.ts       numeric criteria per data sheet + source/edition status
+src/shared/criteria-log.ts   criteria change log and version
+src/shared/storage-tables.ts DS 8-9 / DS 3-26 Table 3 storage design lookups
+src/shared/data/             DS 8-9 tables extracted from the data sheet
 src/shared/rules/*.ts        the checks
 src/shared/engine.ts         runs checks, scores, verdict
 src/shared/importers/ifc.ts  IFC STEP reader
@@ -115,7 +127,9 @@ src/shared/remediation.ts    fix plan: fixes, design suggestions, questions
 src/shared/layout.ts         sprinkler placement
 src/shared/geometry.ts       polygon helpers
 src/shared/exporters/ifc.ts  IFC writer (augment original or generate IFC4)
-server/                      Express server (serves the built app)
+src/shared/exporters/findings.ts  findings as XLSX / CSV / TSV
+server/                      Express server (serves the built app, shared-project API)
+scripts/                     data sheet table extraction, standalone build
 src/web/                     React dashboard
 samples/                     example JSON and IFC models
 tests/                       vitest

@@ -15,5 +15,8 @@ COPY package.json tsconfig.json ./
 COPY server ./server
 COPY src/shared ./src/shared
 EXPOSE 8080
-USER node
-CMD ["node_modules/.bin/tsx", "server/index.ts"]
+# Shared projects live in DATA_DIR (a Fly volume mounted at /data). The volume
+# is mounted root-owned, so start as root, hand /data to the node user, then
+# drop privileges before starting the server.
+ENV DATA_DIR=/data
+CMD ["sh", "-c", "mkdir -p \"$DATA_DIR\" && chown node:node \"$DATA_DIR\" && exec setpriv --reuid=node --regid=node --init-groups node_modules/.bin/tsx server/index.ts"]

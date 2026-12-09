@@ -10,6 +10,11 @@ primary_region = "iad"
   PORT = "8080"
   NODE_ENV = "production"
 
+# Shared projects are stored here (see server/shared-store.ts).
+[mounts]
+  source = "fm_data"
+  destination = "/data"
+
 [http_service]
   internal_port = 8080
   force_https = true
