@@ -384,7 +384,9 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     if (!r) return null;
     const city = supplyPressureAt({ ...m.waterSupply, firePumpPresent: false }, r.totalFlow_gpm) ?? 0;
     const ratedFlow = Math.max(m.waterSupply.firePumpRatedFlow_gpm ?? 0, Math.ceil(r.totalFlow_gpm / 250) * 250);
-    const ratedPressure = Math.max(m.waterSupply.firePumpRatedPressure_psi ?? 0, Math.ceil((r.requiredPressure_psi - city + 10) / 5) * 5);
+    // Size to the top of the estimate's range, so the result isn't left too close to call.
+    const need = r.band?.high_psi ?? r.requiredPressure_psi;
+    const ratedPressure = Math.max(m.waterSupply.firePumpRatedPressure_psi ?? 0, Math.ceil((need - city + 10) / 5) * 5);
     return {
       action: `${m.waterSupply.firePumpPresent ? "Upsize the" : "Add an FM Approved"} fire pump to ${ratedFlow} gpm at ${ratedPressure} psi.`,
       changes: [
@@ -394,7 +396,7 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
         set("waterSupply.firePumpRatedPressure_psi", ratedPressure),
         set("waterSupply.requiredSystemPressure_psi", r.requiredPressure_psi),
       ],
-      notes: [`Sized for ${r.areaName}: ${r.totalFlow_gpm} gpm at ${r.requiredPressure_psi} psi with a 10 psi margin over the city supply. Larger pipe can reduce the pressure needed instead.`, "Confirm with a full hydraulic calculation (DS 3-7)."],
+      notes: [`Sized for ${r.areaName}: ${r.totalFlow_gpm} gpm at ${need} psi${r.band ? " (top of the estimate's range)" : ""} with a 10 psi margin over the city supply. Larger pipe can reduce the pressure needed instead.`, "Confirm with a full hydraulic calculation (DS 3-7)."],
     };
   },
   "fire-pump-capacity": ({ m }) => {

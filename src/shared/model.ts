@@ -48,6 +48,8 @@ export const Sprinkler = z.object({
   designArea_ft2: num,
   designSprinklerCount: num.describe("For number-of-sprinklers designs (ESFR, storage tables): sprinklers flowing"),
   designPressure_psi: num.describe("For number-of-sprinklers designs: minimum pressure at each flowing sprinkler"),
+  calcFlow_gpm: num.default(null).describe("From the engineer's hydraulic calculation: sprinkler demand flow at the base of the riser (without hose)"),
+  calcPressure_psi: num.default(null).describe("From the engineer's hydraulic calculation: pressure needed at the base of the riser"),
   deflectorToTopOfStorage_ft: num.describe("Vertical clearance between sprinkler deflectors and the top of storage"),
 });
 export type Sprinkler = z.infer<typeof Sprinkler>;
@@ -400,6 +402,8 @@ export function emptySprinkler(): Sprinkler {
     designArea_ft2: null,
     designSprinklerCount: null,
     designPressure_psi: null,
+    calcFlow_gpm: null,
+    calcPressure_psi: null,
     deflectorToTopOfStorage_ft: null,
   };
 }

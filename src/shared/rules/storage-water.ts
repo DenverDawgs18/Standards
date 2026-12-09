@@ -338,15 +338,36 @@ export const waterRules: Rule[] = [
       const n = needs({ "waterSupply.staticPressure_psi": w.staticPressure_psi, "waterSupply.residualPressure_psi": w.residualPressure_psi, "waterSupply.availableFlow_gpm": w.availableFlow_gpm });
       if (n) return [n];
       return results.map((r): Result => {
-        const required = `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (${r.sprinklers} sprinklers on ${r.branchLines} lines + ${r.hose_gpm} gpm hose)`;
+        const onFile = r.method === "calc-on-file";
+        const required = onFile
+          ? `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (calculation on file + ${r.hose_gpm} gpm hose)`
+          : `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (${r.sprinklers} sprinklers on ${r.branchLines} lines + ${r.hose_gpm} gpm hose); likely ${fmt(r.band!.low_psi, 1)}–${fmt(r.band!.high_psi, 1)} psi`;
         const actual = `${fmt(r.available_psi!, 1)} psi available at that flow`;
-        const how = `Estimated: end sprinkler ${fmt(r.endPressure_psi, 1)} psi / ${fmt(r.endFlow_gpm, 1)} gpm; assumes ${r.assumptions.join("; ")}.`;
-        if (r.margin_psi! >= 0)
-          return { status: r.margin_psi! < 5 ? "warning" : "pass", location: r.areaName, message: r.margin_psi! < 5 ? `Supply only just meets the demand (${fmt(r.margin_psi!, 1)} psi to spare). ${how}` : `Supply exceeds the demand by ${fmt(r.margin_psi!, 1)} psi. ${how}`, required, actual, recommendation: r.margin_psi! < 5 ? "Get a full hydraulic calculation; a small margin can disappear with real pipe routing." : undefined };
+        const how = onFile
+          ? r.estimate
+            ? `From the hydraulic calculation on file (this app's estimate: ${fmt(r.estimate.requiredPressure_psi, 1)} psi at ${fmt(r.estimate.sprinklerFlow_gpm)} gpm sprinkler flow${Math.abs(r.estimate.requiredPressure_psi - r.requiredPressure_psi) > 0.25 * r.requiredPressure_psi ? "; the two differ by more than 25%, so check the calc's inputs" : ""}).`
+            : "From the hydraulic calculation on file."
+          : `Estimated: end sprinkler ${fmt(r.endPressure_psi, 1)} psi / ${fmt(r.endFlow_gpm, 1)} gpm; assumes ${r.assumptions.join("; ")}. The range comes from varying the piping assumptions; ${r.band!.drivers.length ? `${r.band!.drivers.join(" and ")} matter most` : "none dominates"}.`;
+        const avail = r.available_psi!;
+        if (onFile) {
+          if (r.margin_psi! >= 0) return { status: "pass", location: r.areaName, message: `Supply exceeds the calculated demand by ${fmt(r.margin_psi!, 1)} psi. ${how}`, required, actual };
+          return { status: "fail", location: r.areaName, message: `Supply is ${fmt(-r.margin_psi!, 1)} psi short of the calculated demand. ${how}`, required, actual, recommendation: "Add or upsize a fire pump (DS 3-7), enlarge the piping, or reduce the design demand." };
+        }
+        if (avail >= r.band!.high_psi)
+          return { status: "pass", location: r.areaName, message: `Supply exceeds the estimated demand by ${fmt(r.margin_psi!, 1)} psi, more than the estimate's uncertainty. ${how}`, required, actual };
+        if (avail >= r.band!.low_psi)
+          return {
+            status: "warning",
+            location: r.areaName,
+            message: `Too close to call: the supply (${fmt(avail, 1)} psi) is within the estimate's range of ${fmt(r.band!.low_psi, 1)}–${fmt(r.band!.high_psi, 1)} psi. ${how}`,
+            required,
+            actual,
+            recommendation: "Get a full hydraulic calculation and enter its flow and pressure (sprinkler.calcFlow_gpm, sprinkler.calcPressure_psi) to settle it.",
+          };
         return {
           status: "fail",
           location: r.areaName,
-          message: `Supply is ${fmt(-r.margin_psi!, 1)} psi short. ${how}`,
+          message: `Supply is ${fmt(-r.margin_psi!, 1)} psi short, below even the low end of the estimate (${fmt(r.band!.low_psi, 1)} psi). ${how}`,
           required,
           actual,
           recommendation: "Add or upsize a fire pump (DS 3-7), enlarge the feed main or cross main, or reduce the design demand; confirm with a full calculation.",

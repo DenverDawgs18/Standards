@@ -13,7 +13,7 @@ import type { Area, BuildingModel } from "./model";
  */
 export interface HydraulicResult {
   areaName: string;
-  method: "density-area" | "number-of-sprinklers";
+  method: "density-area" | "number-of-sprinklers" | "calc-on-file";
   sprinklers: number;
   branchLines: number;
   sprinklersPerLine: number;
@@ -26,7 +26,47 @@ export interface HydraulicResult {
   requiredPressure_psi: number;
   pipes: { branch_in: number; crossMain_in: number; feedMain_in: number; feedMainLength_ft: number; c: number };
   assumptions: string[];
+  /**
+   * Likely range of the required pressure given the piping assumptions (see
+   * calcSensitivity), or null when the result comes from a calculation on file.
+   */
+  band: { low_psi: number; high_psi: number; drivers: string[] } | null;
+  /** For a calculation on file: what the estimate gives, for comparison. */
+  estimate?: { requiredPressure_psi: number; sprinklerFlow_gpm: number };
 }
+
+/** Piping assumptions the estimate depends on; each can be varied for the sensitivity band. */
+export interface CalcAssumptions {
+  fittingFactor: number;
+  feedMainLength_ft: number;
+  valveAllowance_psi: number;
+  c: number | null;
+  /** Steps up (+) or down (−) from the velocity-sized pipe. */
+  branchStep: number;
+  mainStep: number;
+}
+const DEFAULTS: CalcAssumptions = {
+  fittingFactor: HYDRAULICS.fittingFactor,
+  feedMainLength_ft: HYDRAULICS.feedMainLength_ft,
+  valveAllowance_psi: HYDRAULICS.valveAllowance_psi,
+  c: null,
+  branchStep: 0,
+  mainStep: 0,
+};
+
+/**
+ * Plausible ranges for each assumption. Pipe one size either side of the
+ * velocity-sized pipe; feed main 75–300 ft; fittings 10–50% on top of pipe
+ * length; 5–15 psi for valves and backflow; C ±20 (old unlined pipe to new).
+ */
+const SENSITIVITY: [string, Partial<CalcAssumptions>, Partial<CalcAssumptions>][] = [
+  ["branch-line size", { branchStep: 1 }, { branchStep: -1 }], // smaller only within 125% of the velocity limit
+  ["cross and feed main size", { mainStep: 1 }, { mainStep: -1 }],
+  ["feed main length", { feedMainLength_ft: 75 }, { feedMainLength_ft: 300 }],
+  ["fittings", { fittingFactor: 1.1 }, { fittingFactor: 1.5 }],
+  ["valves and backflow preventer", { valveAllowance_psi: 5 }, { valveAllowance_psi: 15 }],
+  ["pipe roughness (C)", { c: +20 }, { c: -20 }],
+];
 
 /** Internal diameters of schedule 40 steel pipe, by nominal size (in). */
 const SCHEDULE_40: Record<number, number> = { 1: 1.049, 1.25: 1.38, 1.5: 1.61, 2: 2.067, 2.5: 2.469, 3: 3.068, 4: 4.026, 6: 6.065, 8: 7.981, 10: 10.02, 12: 11.938 };
@@ -38,6 +78,12 @@ export const frictionPerFt = (q_gpm: number, nominal_in: number, c: number) => (
 /** Smallest pipe (not below `min`) that keeps velocity at or under the limit: v = 0.408·Q/d². */
 const sizeFor = (q_gpm: number, maxV: number, min: number) => SIZES.find((n) => n >= min && (0.408 * q_gpm) / SCHEDULE_40[n] ** 2 <= maxV) ?? SIZES.at(-1)!;
 const nextSize = (n: number) => SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(n) + 1)];
+const step = (n: number, by: number) => SIZES[Math.max(0, Math.min(SIZES.length - 1, SIZES.indexOf(n) + by))];
+/** Step a pipe size, but not below a size whose velocity would exceed 125% of the limit (nobody installs that). */
+const stepWithin = (n: number, by: number, q_gpm: number, maxV: number) => {
+  const t = step(n, by);
+  return by < 0 && (0.408 * q_gpm) / SCHEDULE_40[t] ** 2 > 1.25 * maxV ? n : t;
+};
 
 /**
  * Hose allowance and supply duration for an area: DS 8-9 Table 14 for storage
@@ -58,9 +104,64 @@ export function hoseAndDuration(a: Area): { hose_gpm: number; duration_min: numb
   return a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory] : null;
 }
 
-export function calculateArea(a: Area): HydraulicResult | null {
+export function calculateArea(a: Area, overrides: Partial<CalcAssumptions> = {}): HydraulicResult | null {
   const s = a.sprinkler;
   if (!a.sprinklered || !s) return null;
+  if (s.calcFlow_gpm && s.calcPressure_psi && !Object.keys(overrides).length) {
+    const est = estimateArea(a, {});
+    return {
+      ...(est ?? emptyResult(a)),
+      method: "calc-on-file",
+      sprinklerFlow_gpm: s.calcFlow_gpm,
+      totalFlow_gpm: round(s.calcFlow_gpm + (hoseAndDuration(a)?.hose_gpm ?? 250)),
+      hose_gpm: hoseAndDuration(a)?.hose_gpm ?? 250,
+      requiredPressure_psi: s.calcPressure_psi,
+      assumptions: ["from the hydraulic calculation on file"],
+      band: null,
+      estimate: est ? { requiredPressure_psi: est.requiredPressure_psi, sprinklerFlow_gpm: est.sprinklerFlow_gpm } : undefined,
+    };
+  }
+  const base = estimateArea(a, overrides);
+  if (!base || Object.keys(overrides).length) return base;
+  return { ...base, band: calcSensitivity(a, base.requiredPressure_psi) };
+}
+
+function emptyResult(a: Area): HydraulicResult {
+  return {
+    areaName: a.name, method: "calc-on-file", sprinklers: 0, branchLines: 0, sprinklersPerLine: 0, endPressure_psi: 0, endFlow_gpm: 0,
+    sprinklerFlow_gpm: 0, hose_gpm: 0, totalFlow_gpm: 0, requiredPressure_psi: 0,
+    pipes: { branch_in: 0, crossMain_in: 0, feedMain_in: 0, feedMainLength_ft: 0, c: 0 }, assumptions: [], band: null,
+  };
+}
+
+/**
+ * Range of the required pressure over the piping assumptions: each one moved
+ * to the ends of its plausible range on its own, then combined as a root sum
+ * of squares (the deviations are independent and won't all be at their worst).
+ */
+export function calcSensitivity(a: Area, base: number): NonNullable<HydraulicResult["band"]> {
+  let up = 0;
+  let down = 0;
+  const swings: [string, number][] = [];
+  for (const [name, lo, hi] of SENSITIVITY) {
+    const ps = [lo, hi].map((o) => estimateArea(a, o)?.requiredPressure_psi ?? base);
+    const plus = Math.max(0, ...ps.map((p) => p - base));
+    const minus = Math.max(0, ...ps.map((p) => base - p));
+    up += plus ** 2;
+    down += minus ** 2;
+    swings.push([name, plus + minus]);
+  }
+  return {
+    low_psi: round(base - Math.sqrt(down)),
+    high_psi: round(base + Math.sqrt(up)),
+    drivers: swings.sort((x, y) => y[1] - x[1]).slice(0, 2).filter(([, v]) => v > 0.5).map(([n]) => n),
+  };
+}
+
+function estimateArea(a: Area, overrides: Partial<CalcAssumptions>): HydraulicResult | null {
+  const s = a.sprinkler;
+  if (!a.sprinklered || !s) return null;
+  const opt = { ...DEFAULTS, ...overrides };
   const k = s.kFactor ?? (s.sprinklerType === "esfr" ? 25.2 : 5.6);
   const coverage = s.maxCoveragePerSprinkler_ft2 ?? null;
   const assumptions: string[] = [];
@@ -90,10 +191,10 @@ export function calculateArea(a: Area): HydraulicResult | null {
   // Design area is a rectangle with its long side (1.2 √A) along the branch lines.
   const perLine = Math.max(1, Math.min(n, Math.ceil((1.2 * Math.sqrt(n * cov)) / along - 1e-9)));
   const lines = Math.ceil(n / perLine);
-  const c = s.systemType && s.systemType !== "wet" ? HYDRAULICS.cDry : HYDRAULICS.cWet;
+  const c = (s.systemType && s.systemType !== "wet" ? HYDRAULICS.cDry : HYDRAULICS.cWet) + (opt.c ?? 0);
 
   // Pipe sizes from flow velocity (common design limits), using the minimum flows as the estimate.
-  const branch = sizeFor(perLine * minFlow, HYDRAULICS.maxVelocityBranch_fps, 1);
+  const branch = stepWithin(sizeFor(perLine * minFlow, HYDRAULICS.maxVelocityBranch_fps, 1), opt.branchStep, perLine * minFlow, HYDRAULICS.maxVelocityBranch_fps);
   assumptions.push(`${branch} in branch lines, ${fmtLen(along)} ft between sprinklers, ${fmtLen(across)} ft between lines`);
 
   // Walk one branch line from the end sprinkler.
@@ -101,25 +202,26 @@ export function calculateArea(a: Area): HydraulicResult | null {
   let q = k * Math.sqrt(p);
   const endFlow = q;
   for (let i = 1; i < perLine; i++) {
-    p += frictionPerFt(q, branch, c) * along * HYDRAULICS.fittingFactor;
+    p += frictionPerFt(q, branch, c) * along * opt.fittingFactor;
     q += k * Math.sqrt(p);
   }
   // Riser nipple / arm-over to the cross main.
-  p += frictionPerFt(q, branch, c) * across * 0.5 * HYDRAULICS.fittingFactor;
+  p += frictionPerFt(q, branch, c) * across * 0.5 * opt.fittingFactor;
   const kLine = q / Math.sqrt(p);
 
-  const crossMain = sizeFor(q * lines, HYDRAULICS.maxVelocityMain_fps, 2.5);
+  const crossBase = sizeFor(q * lines, HYDRAULICS.maxVelocityMain_fps, 2.5);
+  const crossMain = stepWithin(crossBase, opt.mainStep, q * lines, HYDRAULICS.maxVelocityMain_fps);
   let total = q;
   for (let j = 1; j < lines; j++) {
-    p += frictionPerFt(total, crossMain, c) * across * HYDRAULICS.fittingFactor;
+    p += frictionPerFt(total, crossMain, c) * across * opt.fittingFactor;
     total += kLine * Math.sqrt(p);
   }
-  const feed = Math.max(nextSize(crossMain), sizeFor(q * lines, HYDRAULICS.maxVelocityMain_fps, 4));
-  p += frictionPerFt(total, feed, c) * HYDRAULICS.feedMainLength_ft;
+  const feed = stepWithin(Math.max(nextSize(crossBase), sizeFor(q * lines, HYDRAULICS.maxVelocityMain_fps, 4)), opt.mainStep, q * lines, HYDRAULICS.maxVelocityMain_fps);
+  p += frictionPerFt(total, feed, c) * opt.feedMainLength_ft;
   const elevation = Math.max(0, (a.ceilingHeight_ft ?? 10) - 1);
-  p += 0.433 * elevation + HYDRAULICS.valveAllowance_psi;
+  p += 0.433 * elevation + opt.valveAllowance_psi;
   assumptions.push(
-    `${crossMain} in cross main; ${HYDRAULICS.feedMainLength_ft} ft of ${feed} in feed main (equivalent length incl. fittings); C = ${c}; ${HYDRAULICS.valveAllowance_psi} psi for valves and backflow preventer; ${fmtLen(elevation)} ft elevation`,
+    `${crossMain} in cross main; ${opt.feedMainLength_ft} ft of ${feed} in feed main (equivalent length incl. fittings); C = ${c}; ${opt.valveAllowance_psi} psi for valves and backflow preventer; ${fmtLen(elevation)} ft elevation`,
   );
 
   const hose = hoseAndDuration(a)?.hose_gpm ?? 250;
@@ -135,8 +237,9 @@ export function calculateArea(a: Area): HydraulicResult | null {
     hose_gpm: hose,
     totalFlow_gpm: round(total + hose),
     requiredPressure_psi: round(p),
-    pipes: { branch_in: branch, crossMain_in: crossMain, feedMain_in: feed, feedMainLength_ft: HYDRAULICS.feedMainLength_ft, c },
+    pipes: { branch_in: branch, crossMain_in: crossMain, feedMain_in: feed, feedMainLength_ft: opt.feedMainLength_ft, c },
     assumptions,
+    band: null,
   };
 }
 
@@ -159,7 +262,7 @@ export function supplyPressureAt(ws: BuildingModel["waterSupply"], q: number): n
 
 /** Every sprinklered area that can be calculated, worst (highest pressure shortfall or demand) first. */
 export function calculateBuilding(m: BuildingModel) {
-  const results = m.areas.map(calculateArea).filter((r): r is HydraulicResult => !!r);
+  const results = m.areas.map((a) => calculateArea(a)).filter((r): r is HydraulicResult => !!r);
   return results
     .map((r) => {
       const available = supplyPressureAt(m.waterSupply, r.totalFlow_gpm);
