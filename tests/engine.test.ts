@@ -310,7 +310,8 @@ describe("edition tracking", () => {
   it("flags a confirmed data sheet for a newer-edition check after 12 months", () => {
     expect(sourceStatus("8-9", new Date("2027-06-01"))).toBe("current");
     expect(sourceStatus("8-9", new Date("2028-01-01"))).toBe("review-due");
-    expect(sourceStatus("1-28")).toBe("summary");
+    expect(sourceStatus("1-28", new Date("2027-06-01"))).toBe("current");
+    expect(sourceStatus("3-7")).toBe("summary");
   });
   it("logs every criteria change with a version", () => {
     expect(CRITERIA_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);

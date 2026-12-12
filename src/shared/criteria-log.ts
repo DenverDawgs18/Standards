@@ -14,6 +14,22 @@ export interface CriteriaChange {
 
 export const CRITERIA_LOG: CriteriaChange[] = [
   {
+    date: "2026-12-12",
+    dataSheets: ["2-0", "3-26", "8-9", "5-4", "7-29", "5-33", "1-28", "1-54", "1-40", "1-34", "1-10", "5-32"],
+    summary: "Criteria checked against the current data sheets (2025 and 2026 revisions)",
+    details: [
+      "DS 3-26 (April 2025): low-piled storage table renumbered to 2.3.3.1, with new K25.2EC options; DS 8-9 solid-pile designs allowed below 30 ft; K14.0 or larger above 60 ft; 7 psi minimum at the remote sprinkler.",
+      "DS 5-4 Table 2.3.1.1.1-1: less-flammable fluid distances by volume and FM Approved transformers (3 ft).",
+      "DS 7-29 Table 2.2.1.1.B: cutoff rating from container type, size, flash point and water miscibility.",
+      "DS 5-33: energy storage rooms need smoke detection and 0.30 gpm/ft² over the whole room.",
+      "DS 1-28: roof uplift by zone (field, perimeter, corner) with the 1.15 importance factor.",
+      "DS 1-54: flat-roof snow load with the 20 psf minimum. DS 1-40: 500-year flood elevation plus freeboard.",
+      "DS 1-34: very-severe hail zones need VSH roof covers. DS 2-0: automatic roof vents need 360°F thermal elements.",
+      "DS 5-32 (January 2026): very early warning smoke detection.",
+      "Editions recorded for every data sheet in the uploaded set; DS 1-23, 2-81 and 3-7 were not in it and remain unconfirmed.",
+    ],
+  },
+  {
     date: "2026-12-09",
     dataSheets: ["8-9", "3-26", "2-0"],
     summary: "DS 8-9 ceiling design tables, DS 3-26 low-piled storage, and further DS 2-0 / DS 3-26 rules",

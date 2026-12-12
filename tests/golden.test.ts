@@ -22,7 +22,12 @@ import {
   STORAGE,
   storageHoseDuration,
   WALL_DISTANCE,
+  HAIL_RATINGS,
+  ignitableCutoffRating,
+  transformerSeparation,
+  VENTS,
 } from "../src/shared/criteria";
+import { requiredRoofSnow, requiredWindClass } from "../src/shared/rules/building";
 import { allStorageOptions, lowPiledOptions, optionFlow, storageOptions, type Commodity } from "../src/shared/storage-tables";
 
 /** One DS 8-9 table cell: table, ceiling row, system, orientation, response, K, n @ psi, green. */
@@ -105,7 +110,7 @@ describe("DS 3-26 (April 2019, interim revision April 2025)", () => {
   });
 });
 
-describe("DS 2-0 (October 2021, interim revision July 2023)", () => {
+describe("DS 2-0 (October 2021, interim revision April 2025)", () => {
   it("Figs. 2.5.2.3.2 / 2.5.4.3.2: 4 in < DW < 50% Smax; DC < 75% (71% over 90°)", () => {
     expect(WALL_DISTANCE).toEqual({ min_ft: 4 / 12, maxFraction: 0.5, cornerFraction: 0.75, obtuseCornerFraction: 0.71 });
   });
@@ -124,7 +129,7 @@ describe("DS 2-0 (October 2021, interim revision July 2023)", () => {
   });
 });
 
-describe("DS 8-9 (July 2021)", () => {
+describe("DS 8-9 (March 2010, interim revision July 2025)", () => {
   it("Table 1: storage sprinkler spacing 8–12 ft up to 30 ft, 8–10 ft over, 100 ft²", () => {
     expect(sprinklerSpacing("esfr", "HC-3", 30)).toEqual({ minSpacing_ft: 8, maxSpacing_ft: 12, maxCoverage_ft2: 100 });
     expect(sprinklerSpacing("esfr", "HC-3", 40)).toEqual({ minSpacing_ft: 8, maxSpacing_ft: 10, maxCoverage_ft2: 100 });
@@ -172,5 +177,58 @@ describe("DS 8-9 (July 2021)", () => {
   it("Appendix A, Scheme 8-9A example: at 40 ft, cartoned unexpanded plastic needs far less water than uncartoned expanded", () => {
     const least = (c: Commodity) => Math.min(...storageOptions(c, "rack", 40, { systemType: "wet" }).map((o) => optionFlow(o) + o.hose_gpm));
     expect(least("cartoned-unexpanded-plastic")).toBeLessThan(least("uncartoned-expanded-plastic") * 0.6);
+  });
+});
+
+describe("DS 1-28 (October 2015, interim revision October 2025)", () => {
+  it("Example 3.2.2: 110 mph, Exposure C, 30 ft roof needs zone 1/2/3 ratings of 120/150/210 and 75 for zone 1'", () => {
+    const { zones } = requiredWindClass(110, 30, "C");
+    expect(zones).toMatchObject({ "1'": 75, "1": 120, "2": 150, "3": 210 });
+  });
+});
+
+describe("DS 1-54 (April 2021, interim revision October 2024)", () => {
+  it("2.2: flat-roof snow 0.7·Ce·Ct·Is·pg with Ct 1.1, not below the 20 psf minimum", () => {
+    expect(requiredRoofSnow(10)).toBe(10);
+    expect(requiredRoofSnow(20)).toBe(20);
+    expect(requiredRoofSnow(50)).toBeCloseTo(38.5, 5);
+  });
+});
+
+describe("DS 1-34 (March 2018, interim revision October 2025)", () => {
+  it("roof cover ratings by hail zone", () => {
+    expect(HAIL_RATINGS["very-severe"]).toEqual(["VSH"]);
+    expect(HAIL_RATINGS.severe).toEqual(["VSH", "SH"]);
+    expect(HAIL_RATINGS.moderate).toEqual(["VSH", "SH", "MH"]);
+  });
+});
+
+describe("DS 2-0 Fig. 2.5.2.1.3.2", () => {
+  it("automatic roof vents need a 360°F (180°C) thermal element", () => expect(VENTS.minThermalElement_F).toBe(360));
+});
+
+describe("DS 5-4 (July 2019, interim revision October 2025)", () => {
+  it("Table 2.3.1.1.1-1: mineral oil by volume and wall construction", () => {
+    expect(transformerSeparation("mineral-oil", 400, "2-hr-fire-rated")).toBe(5);
+    expect(transformerSeparation("mineral-oil", 400, "combustible")).toBe(25);
+    expect(transformerSeparation("mineral-oil", 5000, "noncombustible")).toBe(25);
+    expect(transformerSeparation("mineral-oil", 6000, "combustible")).toBe(100);
+  });
+  it("Table 2.3.1.1.1-1: less-flammable fluid and FM Approved transformers", () => {
+    expect(transformerSeparation("less-flammable", 10000, "combustible")).toBe(25);
+    expect(transformerSeparation("less-flammable", 10001, "noncombustible")).toBe(15);
+    expect(transformerSeparation("fm-approved-transformer", 20000, "combustible")).toBe(3);
+  });
+});
+
+describe("DS 7-29 (October 2020, interim revision April 2025)", () => {
+  it("Table 2.2.1.1.B: cutoff rating by container, size, flash point and miscibility", () => {
+    expect(ignitableCutoffRating("metal", 6.5, false, false)?.hours).toBe(0);
+    expect(ignitableCutoffRating("metal", 55, false, false)?.hours).toBe(1);
+    expect(ignitableCutoffRating("fm-approved-composite-ibc", 275, false, false)?.hours).toBe(0);
+    expect(ignitableCutoffRating("plastic-glass", 55, false, true)?.hours).toBe(1);
+    expect(ignitableCutoffRating("plastic-glass", 100, false, true)?.hours).toBe(2);
+    expect(ignitableCutoffRating("plastic-glass", 5, true, false)?.hours).toBe(0);
+    expect(ignitableCutoffRating("plastic-glass", 1, false, false)?.hours).toBe(2);
   });
 });

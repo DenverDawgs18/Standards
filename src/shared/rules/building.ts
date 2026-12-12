@@ -350,7 +350,7 @@ export const specialHazardRules: Rule[] = [
           if (n) return n;
           const problems = [!a.sprinklered && "no automatic sprinklers", !a.smokeDetection && "no smoke detection"].filter(Boolean);
           if (!problems.length) return { status: "pass", location: a.name, message: "Sprinklers and smoke detection provided." };
-          return { status: "fail", location: a.name, message: `Data center has ${problems.join(" and ")}.`, required: "Sprinklers (wet or preaction) plus early-warning smoke detection", actual: problems.join(", "), recommendation: "Provide sprinklers and smoke detection per DS 5-32; gaseous systems supplement but do not replace sprinklers." };
+          return { status: "fail", location: a.name, message: `Data center has ${problems.join(" and ")}.`, required: "Sprinklers (wet or dedicated preaction, DS 5-32 2.4.3.2.1) plus FM Approved very early warning smoke detection (2.4.2.1.2)", actual: problems.join(", "), recommendation: "Provide sprinklers and air-aspirating or intelligent high-sensitivity spot smoke detection per DS 5-32; gaseous systems supplement but do not replace sprinklers." };
         });
     },
   },
