@@ -45,6 +45,10 @@ Exports pass IfcOpenShell schema and rule validation. A sprinkler designer must 
 - **Print / PDF**: a printable report (save as PDF from the print dialog). The footer names the criteria version and data sheet editions.
 - **Saved versions**: save the model in the browser and compare any two versions — score, which checks changed, and which values changed.
 - **Shared projects**: upload a project's versions to the server for an edit link (add/delete versions) and a view link. Stored as one JSON file per project in `DATA_DIR`; the edit key is kept only as a SHA-256 hash and travels in the URL fragment.
+- **Accounts and members**: username/password accounts (scrypt, 30-day `HttpOnly` session cookie, no email), owner/editor/viewer roles per project, and a members-only mode that turns the links off. State-changing API calls need an `x-requested-with: fm-checker` header (CSRF).
+- **Comments and assignments**: per-finding comments and an assignee/due date/status on shared projects, keyed by check and location so they follow the finding across versions, and filled into the findings export.
+- **BCF**: findings as a BCF 2.1 `.bcfzip` (one topic per finding, viewpoint selecting the `IfcSpace`), validated against the buildingSMART XSDs.
+- **Sites**: several buildings checked together (multi-building IFC, site JSON, or added one by one), with the worst verdict, lowest score and the governing demand on a shared water supply.
 
 ## Running it
 
@@ -90,7 +94,8 @@ fly deploy --ha=false
 | DS 3-2 | Tank holds the demand for the required duration |
 | DS 1-15 | Roof-mounted solar FM Approved on a Class 1 roof |
 | DS 5-33 / 8-1 | Lithium-ion energy storage cut off (2 hr) and sprinklered; battery storage and charging flagged |
-| DS 8-9 | Ceiling-level design from Tables 2–11 and 14a/14b (`src/shared/data/ds8-9-tables.json`, extracted by `scripts/extract-ds8-9.py`) by commodity (Class 1–2, 3, 4, CUP, CEP, UUP, UEP), arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists; in-rack levels within Fig. 15; hose and duration (Table 14); dry delivery time; ESFR slope and deflector clearance |
+| DS 8-1 | Commodity classifier (**Commodity** tab): the three-step classification (Figs. 2.2.7–2.2.9, Table 2.2.8.3) and the 210 examples of Table 2.3 (`src/shared/data/ds8-1-examples.json`) |
+| DS 8-9 | Ceiling-level design from Tables 2–11 and 14a/14b (`src/shared/data/ds8-9-tables.json`, extracted by `scripts/extract-ds8-9.py`) by commodity (Class 1–2, 3, 4, CUP, CEP, UUP, UEP), arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists; in-rack levels within Fig. 15; in-rack design (Table 12) and ceiling design with in-rack (Table 13); rack flue spaces and open-frame shelving (2.2.3.2); hose and duration (Table 14); dry delivery time; ESFR slope and deflector clearance |
 | DS 2-0 | Draft curtains only where ESFR meets other sprinkler types |
 | DS 1-12 | Combustible concealed spaces sprinklered |
 | DS 1-23 | Fire wall door/penetration ratings vs. wall rating |
@@ -99,7 +104,7 @@ fly deploy --ha=false
 | DS 1-40 | Critical equipment above design flood elevation |
 | DS 1-54 | Roof snow design load |
 | DS 1-57 | Combustible wall/roof insulation in FM Approved assemblies |
-| DS 1-10 | Automatic smoke/heat vents operating after sprinklers |
+| DS 1-10 / 2-0 | Automatic smoke/heat vents operating after sprinklers (thermal elements ≥ 360 °F, Fig. 2.5.2.1.3.2) |
 | DS 4-5 | Extinguisher travel distance |
 | DS 5-4 | Outdoor transformer separation by fluid, volume and wall construction |
 | DS 5-32 | Data centers: sprinklers plus smoke detection |
@@ -107,6 +112,8 @@ fly deploy --ha=false
 | DS 7-29 | Ignitable liquids cut off, contained, and HC-3 or better |
 
 ## About the results
+
+Criteria were checked against the uploaded data sheets (editions and notes in `SOURCES`, `src/shared/criteria.ts`); DS 1-23, 2-81 and 3-7 still come from public summaries.
 
 This tool supports, but does not replace, review by a qualified fire protection engineer or FM engineer.
 
@@ -128,7 +135,10 @@ src/shared/layout.ts         sprinkler placement
 src/shared/geometry.ts       polygon helpers
 src/shared/exporters/ifc.ts  IFC writer (augment original or generate IFC4)
 src/shared/exporters/findings.ts  findings as XLSX / CSV / TSV
-server/                      Express server (serves the built app, shared-project API)
+src/shared/exporters/bcf.ts  findings as BCF 2.1
+src/shared/classify.ts       DS 8-1 commodity classification
+src/shared/site.ts           multi-building sites
+server/                      Express server (built app, shared projects, accounts)
 scripts/                     data sheet table extraction, standalone build
 src/web/                     React dashboard
 samples/                     example JSON and IFC models

@@ -4,7 +4,7 @@
 
 FM Standards Checker reads a building model and checks it against criteria from the FM Property Loss Prevention Data Sheets. It shows what passes, what fails and what information is missing, then walks you through fixes one at a time and exports the fixed model as IFC or JSON.
 
-Everything is read and checked in your browser; files you upload are not stored on the server. On fm-standards-checker.fly.dev the site starts on the first visit after a quiet spell, so the first load can take a few seconds.
+Everything is read and checked in your browser; files you upload are not stored on the server unless you share a project. On fm-standards-checker.fly.dev the site starts on the first visit after a quiet spell, so the first load can take a few seconds.
 
 The tabs across the top follow the workflow:
 
@@ -12,8 +12,9 @@ The tabs across the top follow the workflow:
 2. **Dashboard** — the results: verdict, score, floor plan and findings.
 3. **Fix plan** — proposed fixes and questions, one at a time, then export.
 4. **Model** — every value the checks use, editable.
+5. **Commodity** — classify a stored commodity under DS 8-1 and apply it to a storage area.
 
-Results support, but do not replace, review by a qualified fire protection engineer or FM engineer. Sprinkler criteria come from the official tables in DS 2-0 (October 2021, interim revision July 2023), DS 3-26 (April 2019) and DS 8-9 (July 2021). Values for the other data sheets come from public summaries; each finding shows the edition its criteria were checked against.
+Results support, but do not replace, review by a qualified fire protection engineer or FM engineer. Criteria were checked against the data sheets themselves, at the editions listed under **Criteria sources** at the end of the Guide tab: for example DS 2-0 (interim revision April 2025), DS 3-26 (April 2025) and DS 8-9 (July 2025). DS 1-23, 2-81 and 3-7 still come from public summaries. Each finding shows the edition its criteria were checked against.
 
 ## Importing a building
 
@@ -23,11 +24,17 @@ Drop one file on the Import tab, or click the drop area to choose one. The dashb
 | --- | --- | --- |
 | IFC model (.ifc, IFC2x3 or IFC4) | Spaces with outlines, areas, heights and positions; wall and door fire ratings; existing sprinklers; beams, columns, ducts, cable trays and lights; roof pitch and ratings; transformers | Best input. Hazard categories come from `Pset_SpaceFireSafetyRequirements` when present. A file exported by this site restores every value exactly. |
 | PDF floor plan (vector .pdf) | Rooms from closed outlines, named from the text inside; floor area, size and position at the drawing scale | The scale is read from the title block (for example 1/8" = 1'-0" or 1:100), worked out from room area labels, or asked for. Scanned PDFs, and drawings with only wall lines, can't be read. |
-| Building model JSON (.json) | Every value the checks use | The site's own format. Copy one from the Model tab to start from. Missing keys count as unknown. |
+| Building model JSON (.json) | Every value the checks use | The site's own format. Copy one from the Model tab to start from. Missing keys count as unknown. A site JSON (several buildings) opens as a site. |
 
 IFC and PDF files rarely carry water supply, construction or sprinkler design data. Those checks show **Needs info** until you answer them in the fix plan or on the Model tab.
 
 **Samples** on the Import tab load ready-made buildings: a distribution center with many problems, a compliant office, a small plant in IFC (with columns, a beam, a duct and lights), and a warehouse PDF plan.
+
+### Sites with several buildings
+
+An IFC file with more than one building opens as a site, with each building checked on its own. To build a site from separate files, load the first building, then tick **Add as another building** on the Import tab before dropping the next file.
+
+The site bar above the dashboard lists every building with its verdict, score and failures; click one to open it. The site's verdict is the worst of its buildings and its score is the lowest. With **Shared water supply** ticked, the bar names the largest single demand across the site: FM plans for one fire at a time, so each building is checked against the whole supply. **Add building**, **Remove building** and **Download site JSON** manage the site. The fix plan and exports work on the selected building.
 
 **Saved projects** appear under the samples once you have saved a version from the dashboard. **Open** loads that version.
 
@@ -96,13 +103,29 @@ Storage is checked against three sets of rules, picked by height and area:
 | --- | --- |
 | Incidental: up to 200 ft² of Class 1–3 (64 ft² of plastics in HC-2 or HC-3) | The room's nonstorage design (DS 3-26) |
 | Low-piled: up to 10 ft (Class 1–3) or 6 ft (Class 4 and plastics) | DS 3-26 Table 3 |
-| Higher, or height unknown | DS 8-9 ceiling-level tables (Tables 2–11, and 14a/14b for dry systems over 30 ft) |
+| Higher, or height unknown | DS 8-9 ceiling-level tables (Tables 2–11, and 14a/14b for dry systems over 30 ft), or Tables 12 and 13 with in-rack sprinklers |
 
-Commodities follow DS 8-9: Class 1–2, Class 3, Class 4, cartoned unexpanded plastic (CUP), cartoned expanded plastic (CEP), uncartoned unexpanded (UUP) and uncartoned expanded (UEP).
+Commodities follow DS 8-9: Class 1–2, Class 3, Class 4, cartoned unexpanded plastic (CUP), cartoned expanded plastic (CEP), uncartoned unexpanded (UUP) and uncartoned expanded (UEP). If you don't know the class, work it out on the **Commodity** tab (below).
 
 For DS 8-9 storage the check lists every table option for the commodity, arrangement and ceiling height that suits the sprinkler: wet or dry, pendent or upright, quick or standard response, K-factor. An option from a taller ceiling row also counts. The design passes when the number of sprinklers and pressure on file meet one option. The fix plan picks the option with the lowest flow, sets the sprinkler, count, pressure and hose allowance, and lists the alternatives. If a dry system has no option but a wet one does, the fix switches to wet. If no ceiling-only option exists, it adds in-rack sprinklers.
 
 To check a storage area, give the commodity, arrangement (rack or solid-piled), storage height, ceiling height and, for the sprinkler, its orientation, response and K-factor.
+
+#### In-rack sprinklers
+
+Where a rack has in-rack sprinklers, three more checks run:
+
+- **Flue spaces** (DS 8-9 2.2.3.2): rack depth sets single-, double- or multiple-row. Transverse flues of at least 3 in, and for double-row racks a longitudinal flue of at least 6 in, aligned through the rack. Solid shelves over 20 ft² (64 ft² with in-rack sprinklers under each) need sprinklers under them.
+- **In-rack design** (Table 12): the number of in-rack sprinklers flowing (6 or 8 for one level, 10 or 14 for more), at least 22 or 30 gpm each depending on commodity, and at least 7 psi. K8.0 or larger is needed above 30 gpm. Levels stay within the Fig. 15 vertical increment.
+- **Ceiling design with in-rack** (Table 13): the ceiling density and area for the storage height above the top in-rack level. This replaces the ceiling-only tables.
+
+The in-rack flow is added to the water supply demand. When no ceiling-only option exists, the fix plan proposes in-rack levels, the Table 12 design and the matching Table 13 ceiling design.
+
+#### Commodity tab
+
+The **Commodity** tab classifies a commodity in the three DS 8-1 steps. First the material and how much unexpanded and expanded plastic it holds. Then the outer packaging: cartoned, wrapped or open. Last the pallet: wood, plastic or none. It shows each step and the resulting class, for example Class 3 or CUP. A search box looks up the 210 examples of DS 8-1 Table 2.3, such as tissue, PET bottles or mattresses.
+
+**Use for … & re-check** writes the class onto a storage area of the loaded building. Lithium-ion batteries are not classified here; DS 8-1 sends them to their own data sheet.
 
 ### Water supply
 
@@ -122,13 +145,16 @@ When a sprinkler designer's calculation exists, enter its flow and pressure at t
 
 ## Exporting findings
 
-Three buttons on the dashboard export the open findings (fails, warnings and needs info, worst first) for tracking:
+Four buttons on the dashboard export the open findings (fails, warnings and needs info, worst first) for tracking:
 
 | Button | What you get |
 | --- | --- |
 | Findings (Excel) | An .xlsx workbook. The Findings sheet has one row per finding, with the data sheet and edition, location, result, required and actual values, and recommendation, plus blank Owner, Due date, Tracking status and Notes columns. Filters and a frozen header are set. The Summary sheet gives the score and counts. |
 | Findings (CSV) | The same columns as a .csv file. |
 | Copy findings table | The same columns on the clipboard. Paste into Excel or Google Sheets. |
+| Issues (BCF) | A BCF 2.1 .bcfzip file with one issue per finding, linked to its IFC space. Open it in Revit (BCF Manager), Navisworks, Solibri, BIMcollab or another BCF tool to see each issue on the model. |
+
+On a shared project, the Owner, Due date, Tracking status and Notes columns are filled from the assignments and comments.
 
 On the hosted copy on claude.ai only **Copy findings table** is available.
 
@@ -164,14 +190,41 @@ Versions live in this browser unless you share the project. Clearing site data d
 
 | Link | Who can do what |
 | --- | --- |
-| Edit link | Open every version, save new versions and delete versions. Send it to your team. |
+| Edit link | Open every version, save new versions, delete versions, comment and assign findings. |
 | View link | Open and compare versions only. |
 
 Opening a link copies the project into that browser and loads its latest version. With the edit link, **Save version** also uploads the new version. **Sync** fetches versions others have saved and uploads any saved here that the server doesn't have.
 
-**Stop sharing** deletes the project from the server; the links stop working, and every browser keeps its own copy. Anyone with the edit link can add and delete versions, so keep it to your team.
+**Stop sharing** deletes the project from the server; the links stop working, and every browser keeps its own copy.
 
 Sharing is on fm-standards-checker.fly.dev only, not the hosted copy on claude.ai.
+
+### Accounts and members
+
+Links suit a trusted team. For anything wider, give each person access by name.
+
+1. **Sign in** (top right) and choose **Create account**: a username and a password of at least 10 characters. No email is asked for.
+2. On the shared project, open **People and access**. If you shared the project before signing in, **Take ownership** makes you the owner.
+3. **Add member** by username, as Editor or Viewer.
+4. Tick **Members only** to turn the view and edit links off. Only signed-in members can open the project.
+
+| Role | Can |
+| --- | --- |
+| Owner | Everything, including members, links and stopping sharing. |
+| Editor | Save and delete versions, comment, assign findings, resolve comments. |
+| Viewer | Open and compare versions, and comment. |
+
+Signed-in, **Your shared projects** on the Import tab lists every project you belong to. Sign-in lasts 30 days on that browser.
+
+### Comments and assignments
+
+On a shared project, open a finding on the dashboard to discuss it:
+
+- **Assign** (editors): a person, a due date and a status (Open, In progress, Done). The assignment shows as a chip on the finding.
+- **Comment**: anyone signed in on the project, or with the edit link, can comment. Without an account you give a name, which this browser remembers. The 💬 count shows on the finding.
+- **Resolve** hides a comment from the count (editors and the author); the owner or the author can delete it.
+
+Comments and assignments follow the finding across versions as long as the check and location stay the same.
 
 ### Printing a report
 
@@ -181,17 +234,17 @@ Print / PDF is on fm-standards-checker.fly.dev; the hosted copy on claude.ai doe
 
 ## Checks included
 
-About 39 checks across 24 data sheets. DS 2-0, 3-26 and 8-9 values were checked against the data sheets themselves (editions under **Criteria sources** at the end of the Guide tab); the rest come from public summaries. Each finding names its data sheet.
+About 41 checks across 24 data sheets. All values were checked against the data sheets themselves (editions under **Criteria sources** at the end of the Guide tab), except DS 1-23, 2-81 and 3-7, which come from public summaries. Each finding names its data sheet.
 
 | Data sheet | What is checked |
 | --- | --- |
 | DS 1-2, 2-8 | Sprinkler sway bracing and flexible couplings in FM earthquake zones |
-| DS 1-10 | Automatic smoke and heat vents operate after sprinklers |
+| DS 1-10, 2-0 | Automatic smoke and heat vents operate after sprinklers: thermal elements of at least 360 °F (and above the sprinkler rating) or manual operation |
 | DS 1-12 | Combustible concealed spaces are sprinklered |
 | DS 1-15 | Roof-mounted solar is FM Approved, on a Class 1 roof |
 | DS 1-23 | Fire wall door and penetration ratings match the wall |
 | DS 1-28, 1-29 | Roof wind uplift class covers the design uplift |
-| DS 1-34 | Roof cover hail rating suits the hail zone |
+| DS 1-34 | Roof cover hail rating suits the hail zone (very-severe-hail rating in the VSH zone) |
 | DS 1-40 | Critical equipment sits above the design flood elevation |
 | DS 1-54 | Roof designed for the snow load |
 | DS 1-57 | Combustible wall and roof insulation is in FM Approved assemblies |
@@ -202,11 +255,11 @@ About 39 checks across 24 data sheets. DS 2-0, 3-26 and 8-9 values were checked 
 | DS 3-26 | Sprinklers throughout; design density and area by hazard category, ceiling height and wet/dry system (Table 2), with the extended-coverage reduction; sprinkler type suits the hazard; sprinkler temperature rating; hazard category suits the occupancy; low-piled storage (Table 3); dry system water delivery time; water supply flow, pressure and duration; hydraulic demand against the supply |
 | DS 4-5 | Extinguisher travel distance |
 | DS 5-4 | Outdoor transformer separation from buildings |
-| DS 5-32 | Data centers have sprinklers and smoke detection |
+| DS 5-32 | Data centers have sprinklers and very early warning smoke detection |
 | DS 5-33, 8-1 | Lithium-ion energy storage cut off (2 hr) and sprinklered; battery storage and charging flagged |
 | DS 5-40 | Waterflow alarm monitored off site |
 | DS 7-29 | Ignitable liquids cut off, contained, and at least HC-3 protection |
-| DS 8-9 | Ceiling sprinkler design from Tables 2–11 and 14a/14b by commodity, arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists, levels within the Fig. 15 increment for the commodity; hose allowance and duration (Table 14 or the table's green cells); dry system water delivery time; ESFR slope (at most 2 in 12) and 3 ft clearance to storage |
+| DS 8-9 | Ceiling sprinkler design from Tables 2–11 and 14a/14b by commodity, arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists, levels within the Fig. 15 increment for the commodity; in-rack design (Table 12) and the ceiling design with in-rack (Table 13); rack flue spaces and open-frame shelving; hose allowance and duration (Table 14 or the table's green cells); dry system water delivery time; ESFR slope (at most 2 in 12) and 3 ft clearance to storage |
 
 ## Limits and troubleshooting
 
@@ -220,6 +273,8 @@ About 39 checks across 24 data sheets. DS 2-0, 3-26 and 8-9 values were checked 
 | The hydraulic check needs info | Enter the flow test: static pressure, residual pressure and the flow at the residual. |
 | Saved versions are gone | They are stored per browser and are lost when site data is cleared. Share the project or keep exported JSON copies. |
 | A shared link says the project doesn't exist | The project was unshared. Ask its owner for a new link. |
+| A link says the project is open to its members only | The owner turned links off. Sign in with an account the owner has added. |
+| A BCF issue opens without a view of its room | The model wasn't imported from IFC, so issues have no space to point at. Import the IFC and export the BCF again. |
 | Save version says "not uploaded" | The server couldn't be reached. The version is saved in this browser; press **Sync** later. |
 | Hydraulic check says too close to call | The supply falls within the estimate's range. Get a full hydraulic calculation and enter its flow and pressure. |
 | Export buttons copy instead of download | On the hosted claude.ai copy, paste the text into a .ifc or .json file. |
