@@ -243,22 +243,39 @@ export const STORAGE = {
   minDeflectorClearance_ft: 3,
 };
 
-/** DS 1-28: wind. */
+/**
+ * DS 1-28 (October 2015, interim revision October 2025) 3.2.1: qh =
+ * 0.00256 Kz Kzt Kd Ke V² I with Kd = 0.85, Ke = Kzt = 1.0, I = 1.15 (2.1.12);
+ * p = (GCp − GCpi) qh with GCpi = ±0.18 (enclosed); rating = 2.0 × p (2.1.13)
+ * rounded up to the next 15 psf. GCp for low-slope roofs up to 60 ft (Table
+ * 3.2.2a): zone 1 (field) −1.7, zone 1′ (interior of wide roofs) −0.9, zone 2
+ * (perimeter) −2.3, zone 3 (corners) −3.2.
+ */
 export const WIND = {
-  /** FM Approved roof ratings are tested at twice the design uplift pressure. */
   safetyFactor: 2,
   ratingClassStep: 15,
   minRatingClass: 60,
   kd: 0.85,
-  gcpField: 1.0,
+  importance: 1.15,
+  gcpField: 1.7,
+  gcpZones: { "1'": 0.9, "1": 1.7, "2": 2.3, "3": 3.2 },
   gcpi: 0.18,
 };
 
-/** DS 1-54: flat-roof snow load, simplified. */
-export const SNOW = { flatRoofFactor: 0.7, exposure: 1.0, thermal: 1.0, importance: 1.15, minimumRoofSnow_psf: 20 };
+/**
+ * DS 1-54 (April 2021, interim revision October 2024) 2.2.1.1: flat-roof snow
+ * load pf = 0.7 Ce Ct Is pg with pg from the ASCE 7-22 Risk Category III map,
+ * Is = 1.0, Ce not less than 1.0 and Ct not less than 1.1 (1.2 unheated, 1.3
+ * kept below freezing). Low-slope minimum per ASCE 7: pg up to 20 psf, else 20 psf.
+ */
+export const SNOW = { flatRoofFactor: 0.7, exposure: 1.0, thermal: 1.1, importance: 1.0, minimumRoofSnow_psf: 20 };
 
-/** DS 1-40: freeboard above the design flood elevation for critical equipment. */
-export const FLOOD = { freeboard_ft: 1 };
+/**
+ * DS 1-40 (October 2016, interim revision October 2025) 2.2.4.1: buildings and
+ * equipment above the 500-year (0.2% annual exceedance) flood elevation plus 1–2 ft
+ * of freeboard. The lower end is the pass mark; the upper end is recommended.
+ */
+export const FLOOD = { freeboard_ft: 1, recommendedFreeboard_ft: 2 };
 
 /** DS 1-23: minimum opening protection by fire wall rating (hours). */
 export function requiredOpeningRating(wall_hr: number): number {

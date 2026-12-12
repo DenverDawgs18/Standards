@@ -193,7 +193,7 @@ export const BuildingModel = z.object({
     hailZone: z.enum(["none", "moderate", "severe"]).nullable(),
     earthquakeZone: z.enum(["none", "500-yr", "250-yr", "100-yr", "50-yr"]).nullable(),
     floodZone: z.enum(["none", "500-yr", "100-yr"]).nullable(),
-    designFloodElevation_ft: num,
+    designFloodElevation_ft: num.describe("Predicted 0.2% annual exceedance (500-year) flood elevation (DS 1-40 2.2.4.1)"),
   }),
   construction: z.object({
     stories: num,

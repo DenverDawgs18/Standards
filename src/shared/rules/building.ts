@@ -17,18 +17,18 @@ export function kz(height_ft: number, exposure: "B" | "C" | "D"): number {
   return 2.01 * Math.pow(z / zg, 2 / alpha);
 }
 
-/** Simplified DS 1-28 roof field-zone uplift and the FM Approval class it calls for. */
+/** DS 1-28 roof uplift (zone 1, field of roof) and the FM Approval class it calls for, with the other zones for reference. */
 export function requiredWindClass(speed_mph: number, height_ft: number, exposure: "B" | "C" | "D") {
-  const q = 0.00256 * kz(height_ft, exposure) * WIND.kd * speed_mph * speed_mph;
-  const uplift = q * (WIND.gcpField + WIND.gcpi);
-  const needed = uplift * WIND.safetyFactor;
-  const cls = Math.max(WIND.minRatingClass, Math.ceil(needed / WIND.ratingClassStep) * WIND.ratingClassStep);
-  return { uplift_psf: uplift, ratingClass: cls };
+  const q = 0.00256 * kz(height_ft, exposure) * WIND.kd * speed_mph * speed_mph * WIND.importance;
+  const rating = (gcp: number) => Math.max(WIND.minRatingClass, Math.ceil(((gcp + WIND.gcpi) * q * WIND.safetyFactor) / WIND.ratingClassStep - 1e-9) * WIND.ratingClassStep);
+  const zones = Object.fromEntries(Object.entries(WIND.gcpZones).map(([z, g]) => [z, rating(g)])) as Record<keyof typeof WIND.gcpZones, number>;
+  return { q_psf: q, uplift_psf: q * (WIND.gcpField + WIND.gcpi), ratingClass: rating(WIND.gcpField), zones };
 }
 
 /** Simplified DS 1-54 uniform flat-roof snow load (psf). */
 export function requiredRoofSnow(groundSnow_psf: number): number {
-  return Math.max(SNOW.minimumRoofSnow_psf, SNOW.flatRoofFactor * SNOW.exposure * SNOW.thermal * SNOW.importance * groundSnow_psf);
+  const minimum = Math.min(groundSnow_psf, SNOW.minimumRoofSnow_psf) * SNOW.importance;
+  return Math.max(minimum, SNOW.flatRoofFactor * SNOW.exposure * SNOW.thermal * SNOW.importance * groundSnow_psf);
 }
 
 export const constructionRules: Rule[] = [
@@ -137,11 +137,11 @@ export const naturalHazardRules: Rule[] = [
       const n = needs({ "site.designWindSpeed_mph": s.designWindSpeed_mph, "construction.roofHeight_ft": m.construction.roofHeight_ft, "roof.windRatingClass": r.windRatingClass });
       if (n) return [n];
       const exposure = s.windExposure ?? "C";
-      const { uplift_psf, ratingClass } = requiredWindClass(s.designWindSpeed_mph!, m.construction.roofHeight_ft!, exposure);
-      const required = `Class 1-${ratingClass} or better (field uplift ≈ ${fmt(uplift_psf, 1)} psf × ${WIND.safetyFactor} safety factor, exposure ${exposure})`;
+      const { uplift_psf, ratingClass, zones } = requiredWindClass(s.designWindSpeed_mph!, m.construction.roofHeight_ft!, exposure);
+      const required = `Class 1-${ratingClass} or better in the field of the roof (zone 1: ${fmt(uplift_psf, 1)} psf × ${WIND.safetyFactor} safety factor, exposure ${exposure}); perimeter (zone 2) ${zones["2"]} psf, corners (zone 3) ${zones["3"]} psf`;
       const actual = `Class 1-${r.windRatingClass}`;
       if (r.windRatingClass! >= ratingClass)
-        return [{ status: "pass", message: "Roof field rating covers the design uplift. Perimeter and corner zones need enhanced securement per DS 1-29.", required, actual }];
+        return [{ status: "pass", message: "Roof field rating covers the design uplift. Perimeter and corner zones need the higher ratings shown, with enhanced securement per DS 1-29.", required, actual }];
       return [{ status: "fail", message: "The roof assembly's FM Approval rating is below the design uplift for this site.", required, actual, recommendation: "Specify an FM Approved roof assembly with the required rating and enhance perimeter/corner securement (DS 1-28, DS 1-29)." }];
     },
   },
@@ -195,7 +195,7 @@ export const naturalHazardRules: Rule[] = [
       if (n2) return [n2];
       const req = m.site.designFloodElevation_ft! + FLOOD.freeboard_ft;
       const act = m.criticalEquipment.lowestElevation_ft!;
-      const required = `≥ ${fmt(req, 1)} ft (design flood elevation + ${FLOOD.freeboard_ft} ft)`;
+      const required = `≥ ${fmt(req, 1)} ft (500-year flood elevation + ${FLOOD.freeboard_ft}–${FLOOD.recommendedFreeboard_ft} ft freeboard, DS 1-40 2.2.4.1)`;
       if (act >= req) return [{ status: "pass", message: "Critical equipment sits above the design flood elevation.", required, actual: `${fmt(act, 1)} ft` }];
       return [{ status: "fail", message: `Critical equipment is ${fmt(req - act, 1)} ft below the protected elevation in a ${m.site.floodZone} flood zone.`, required, actual: `${fmt(act, 1)} ft`, recommendation: "Relocate or elevate switchgear, fire pumps and generators, or provide FM Approved flood barriers and an emergency response plan (DS 1-40)." }];
     },
