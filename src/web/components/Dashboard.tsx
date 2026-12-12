@@ -8,6 +8,7 @@ import type { LoadedModel } from "../App";
 import { STANDALONE, copyText } from "../env";
 import { PlanView } from "./PlanView";
 import { saveVersion, sharedLinks, syncProject } from "../projects";
+import { findingsBcf } from "../../shared/exporters/bcf";
 import { findingsCsv, findingsTsv, findingsXlsx } from "../../shared/exporters/findings";
 
 export const STATUS_META: Record<Status, { label: string; icon: string; cls: string }> = {
@@ -111,6 +112,19 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
               </button>
               <button className="btn" onClick={() => download(findingsCsv(report), "csv", report)}>
                 Findings (CSV)
+              </button>
+              <button
+                className="btn"
+                title="BCF 2.1 issues for Revit, Navisworks, Solibri, BIMcollab and other BIM tools; IFC models link each issue to its space"
+                onClick={() =>
+                  download(
+                    findingsBcf(report, loaded.model, { ifcText: loaded.ifcText, ifcFilename: /^(.*?\.ifc)\b/i.exec(loaded.source)?.[1] }),
+                    "bcfzip",
+                    report,
+                  )
+                }
+              >
+                Issues (BCF)
               </button>
               <button className="btn" onClick={() => downloadReport(report)}>
                 Export report
@@ -399,7 +413,7 @@ function groupBySheet(findings: Finding[]): [string, Record<Status, number>][] {
   return [...m.entries()].sort((a, b) => key(a[0]).localeCompare(key(b[0])));
 }
 
-const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", csv: "text/csv;charset=utf-8" } as const;
+const MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", csv: "text/csv;charset=utf-8", bcfzip: "application/zip" } as const;
 
 function download(data: Uint8Array | string, ext: keyof typeof MIME, report: Report) {
   const blob = new Blob([data as BlobPart], { type: MIME[ext] });
