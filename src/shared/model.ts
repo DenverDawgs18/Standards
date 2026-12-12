@@ -99,8 +99,13 @@ export type Obstruction = z.infer<typeof Obstruction>;
 export const IgnitableLiquids = z.object({
   quantity_gal: num,
   cutoffRoom: bool,
-  cutoffRating_hr: num,
+  cutoffRating_hr: num.describe("Fire rating of the cutoff room wall facing the rest of the building (wall B in DS 7-29 Fig. 2.2.1.1)"),
   spillContainment: bool,
+  /** DS 7-29 Table 2.2.1.1.B inputs. */
+  containerType: z.enum(["metal", "plastic-glass", "fm-approved-composite-ibc"]).nullable().default(null),
+  containerSize_gal: num.default(null).describe("Largest container"),
+  flashPointAbove200F: bool.default(null).describe("Flash point at or above 200°F (93°C)"),
+  waterMiscible: bool.default(null).describe("Water-miscible liquid (plastic or glass containers)"),
 });
 
 export const Area = z.object({
@@ -171,7 +176,8 @@ export type FireWall = z.infer<typeof FireWall>;
 export const Transformer = z.object({
   id: z.string(),
   name: z.string(),
-  fluid: z.enum(["mineral-oil", "less-flammable", "dry-type"]).nullable(),
+  /** less-flammable = FM Approved fluid in a transformer that is not itself FM Approved; fm-approved-transformer = an FM Approved transformer. */
+  fluid: z.enum(["mineral-oil", "less-flammable", "fm-approved-transformer", "dry-type"]).nullable(),
   volume_gal: num,
   distanceToBuilding_ft: num,
   adjacentWall: z.enum(["2-hr-fire-rated", "noncombustible", "combustible"]).nullable(),

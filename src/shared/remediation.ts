@@ -1,7 +1,7 @@
 import { HYDRAULICS,
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
-  IGNITABLE,
+  ignitableCutoffRating,
   inRackMaxIncrement,
   LITHIUM_ION,
   MIN_HAZARD_BY_OCCUPANCY,
@@ -445,11 +445,27 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
       p = designSprinklers(m, i, {});
       changes.push(set(ap(i, "sprinklered"), true), ...p.changes);
     }
-    if (area.lithiumIon === "energy-storage-system" && (area.lithiumIonCutoffRating_hr ?? 0) < LITHIUM_ION.essCutoff_hr)
-      changes.push(set(ap(i, "lithiumIonCutoffRating_hr"), LITHIUM_ION.essCutoff_hr));
+    const ess = area.lithiumIon === "energy-storage-system";
+    if (ess && (area.lithiumIonCutoffRating_hr ?? 0) < LITHIUM_ION.essCutoff_hr) changes.push(set(ap(i, "lithiumIonCutoffRating_hr"), LITHIUM_ION.essCutoff_hr));
+    if (ess && !area.smokeDetection) changes.push(set(ap(i, "smokeDetection"), true));
+    if (ess) {
+      // DS 5-33 2.4.1: 0.3 gpm/ft² over the whole room (applied after any design above).
+      const s = { ...area.sprinkler, ...Object.fromEntries((p?.changes ?? []).map((c) => [c.path.split(".").pop(), c.to])) } as Record<string, unknown>;
+      if (((s.designDensity_gpm_ft2 as number | null) ?? 0) < LITHIUM_ION.essDensity_gpm_ft2) changes.push(set(ap(i, "sprinkler.designDensity_gpm_ft2"), LITHIUM_ION.essDensity_gpm_ft2));
+      if (area.floorArea_ft2 && ((s.designArea_ft2 as number | null) ?? 0) < area.floorArea_ft2) changes.push(set(ap(i, "sprinkler.designArea_ft2"), area.floorArea_ft2));
+    }
     if (!changes.length) return null;
     return {
-      action: [p ? "Sprinkler the battery area" : null, changes.some((c) => c.path.endsWith("CutoffRating_hr")) ? `enclose it in a ${LITHIUM_ION.essCutoff_hr} hr room` : null].filter(Boolean).join(" and ") + ".",
+      action:
+        [
+          p ? "Sprinkler the battery area" : null,
+          changes.some((c) => c.path.endsWith("CutoffRating_hr")) ? `enclose it in a ${LITHIUM_ION.essCutoff_hr} hr room` : null,
+          changes.some((c) => c.path.endsWith("smokeDetection")) ? "add smoke detection" : null,
+          changes.some((c) => c.path.endsWith("designDensity_gpm_ft2") && c.to === LITHIUM_ION.essDensity_gpm_ft2) ? `design for ${LITHIUM_ION.essDensity_gpm_ft2} gpm/ft² over the room` : null,
+        ]
+          .filter(Boolean)
+          .join(", ")
+          .replace(/^./, (c) => c.toUpperCase()) + ".",
       changes,
       layout: p?.layout,
       notes: p?.notes,
@@ -508,20 +524,33 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
   "smoke-vents": () => ({ action: "Convert roof vents to manual operation for fire service use.", changes: [set("systems.smokeVentsAutomatic", false)] }),
   "ignitable-liquids": ({ m, i, area }) => {
     if (!area) return null;
-    const changes: Partial["changes"] = [
-      set(ap(i, "ignitableLiquids.cutoffRoom"), true),
-      set(ap(i, "ignitableLiquids.cutoffRating_hr"), Math.max(IGNITABLE.minCutoffRating_hr, area.ignitableLiquids?.cutoffRating_hr ?? 0)),
-      set(ap(i, "ignitableLiquids.spillContainment"), true),
-    ];
-    let notes = ["Size containment and drainage per DS 7-29."];
+    const il = area.ignitableLiquids;
+    const req = il?.containerType && il.containerSize_gal != null ? ignitableCutoffRating(il.containerType, il.containerSize_gal, il.flashPointAbove200F, il.waterMiscible) : null;
+    const hours = req?.hours ?? 2;
+    const cutoff = !req?.warehouseOk || !!il?.cutoffRoom;
+    const changes: Partial["changes"] = cutoff
+      ? [
+          set(ap(i, "ignitableLiquids.cutoffRoom"), true),
+          set(ap(i, "ignitableLiquids.cutoffRating_hr"), Math.max(hours, il?.cutoffRating_hr ?? 0)),
+          set(ap(i, "ignitableLiquids.spillContainment"), true),
+        ]
+      : [];
+    let notes = cutoff ? ["Size drainage or containment per DS 7-29 Tables 2.2.2.1.A/B."] : [];
+    if (!req) notes.push("Container type and size weren't known, so a 2-hr cutoff is assumed (the most DS 7-29 Table 2.2.1.1.B asks for).");
     let layout;
     if (area.hazardCategory !== "HC-3" && area.sprinklered) {
       const p = designSprinklers(m, i, { hazard: "HC-3" });
       changes.push(...p.changes);
       layout = p.layout;
-      notes = [...notes, ...p.notes!];
+      notes = [...notes, ...p.notes!, "HC-3 is a stand-in: take the sprinkler design for the liquid and container from DS 7-29 section 2.3."];
     }
-    return { action: `Move the liquids into a ${IGNITABLE.minCutoffRating_hr}-hr cutoff room with spill containment${layout ? " and HC-3 sprinkler protection" : ""}.`, changes, layout, notes };
+    if (!changes.length) return null;
+    return {
+      action: cutoff ? `Keep the liquids in a cutoff room with a ${hours ? `${hours}-hr` : "noncombustible"} wall and containment${layout ? ", with HC-3 sprinkler protection" : ""}.` : "Upgrade the sprinkler protection for the ignitable liquids.",
+      changes,
+      layout,
+      notes,
+    };
   },
   "transformer-separation": ({ m, f }) => {
     const ti = m.transformers.findIndex((t) => t.name === f.location);

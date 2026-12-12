@@ -28,7 +28,7 @@ export function getPath(obj: unknown, path: Path): unknown {
 const EMPTY_CHILD: Record<string, () => unknown> = {
   sprinkler: emptySprinkler,
   storage: emptyStorage,
-  ignitableLiquids: () => ({ quantity_gal: null, cutoffRoom: null, cutoffRating_hr: null, spillContainment: null }),
+  ignitableLiquids: () => ({ quantity_gal: null, cutoffRoom: null, cutoffRating_hr: null, spillContainment: null, containerType: null, containerSize_gal: null, flashPointAbove200F: null, waterMiscible: null }),
 };
 
 /** Immutably set a value, creating known sub-objects (sprinkler, storage…) that are null. */

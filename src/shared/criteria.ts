@@ -267,24 +267,48 @@ export function requiredOpeningRating(wall_hr: number): number {
   return 0.75;
 }
 
-/** DS 5-4: minimum separation (ft) of outdoor liquid-insulated transformers from buildings. */
+/**
+ * DS 5-4 (July 2019, interim revision October 2025) Table 2.3.1.1.1-1: minimum
+ * distance (ft) from an outdoor liquid-insulated transformer's containment to an
+ * exposed main-building wall (option A of 2.3.1.1.1).
+ */
 export function transformerSeparation(
-  fluid: "mineral-oil" | "less-flammable",
+  fluid: "mineral-oil" | "less-flammable" | "fm-approved-transformer",
   volume_gal: number,
   wall: "2-hr-fire-rated" | "noncombustible" | "combustible",
 ): number {
+  if (fluid === "fm-approved-transformer") return 3;
+  if (fluid === "less-flammable") return (volume_gal <= 10000 ? [5, 5, 25] : [15, 15, 50])[wallIndex(wall)];
   const tier = volume_gal < 500 ? 0 : volume_gal <= 5000 ? 1 : 2;
-  if (fluid === "less-flammable") {
-    return [[3, 3, 5], [5, 5, 15], [25, 25, 50]][tier][wallIndex(wall)];
-  }
   return [[5, 15, 25], [15, 25, 50], [25, 50, 100]][tier][wallIndex(wall)];
 }
 function wallIndex(w: "2-hr-fire-rated" | "noncombustible" | "combustible") {
   return w === "2-hr-fire-rated" ? 0 : w === "noncombustible" ? 1 : 2;
 }
 
-/** DS 7-29: ignitable liquids in portable containers. */
-export const IGNITABLE = { cutoffThreshold_gal: 120, minCutoffRating_hr: 1 };
+/**
+ * DS 7-29 (October 2020, interim revision April 2025) Table 2.2.1.1.B: fire
+ * rating (hours) of the wall between an inside cutoff room and the rest of the
+ * building (wall B). 0 means noncombustible construction is enough, and the
+ * liquid-container combination may also be kept in a general-purpose warehouse
+ * protected to DS 7-29 (location 5). Very-high-flash-point liquids in 40 gal or
+ * larger containers and SG > 1 liquids are also noncombustible-only; they are
+ * not distinguished here, so the result is on the safe side.
+ */
+export function ignitableCutoffRating(
+  container: "metal" | "plastic-glass" | "fm-approved-composite-ibc",
+  size_gal: number,
+  flashPointAbove200F: boolean | null,
+  waterMiscible: boolean | null,
+): { hours: number; warehouseOk: boolean; basis: string } | null {
+  const r = (hours: number, basis: string) => ({ hours, warehouseOk: hours === 0 && container !== "fm-approved-composite-ibc", basis });
+  if (container === "metal") return size_gal <= 6.5 ? r(0, "metal containers ≤ 6.5 gal") : r(1, "metal containers > 6.5 gal");
+  if (container === "fm-approved-composite-ibc") return r(0, "FM Approved composite IBCs (flash point ≥ 100°F)");
+  if (flashPointAbove200F == null || waterMiscible == null) return null;
+  if (waterMiscible) return size_gal <= 1 ? r(0, "water-miscible, ≤ 1 gal") : size_gal <= 60 ? r(1, "water-miscible, > 1 gal to 60 gal") : r(2, "water-miscible, > 60 gal");
+  if (flashPointAbove200F) return size_gal <= 6.5 ? r(0, "flash point ≥ 200°F, ≤ 6.5 gal") : r(2, "flash point ≥ 200°F, > 6.5 gal");
+  return size_gal <= 5 / 128 ? r(0, "flash point < 200°F, ≤ 5 oz") : r(2, "flash point < 200°F, > 5 oz plastic or glass");
+}
 
 /** DS 4-5: maximum travel distance to a Class A extinguisher. */
 export const EXTINGUISHER_MAX_TRAVEL_FT = 75;
@@ -379,8 +403,13 @@ export function storageHoseDuration(sprinklers: number, extendedCoverage = false
   return { hose_gpm: 500, duration_min: 120 };
 }
 
-/** DS 5-33: indoor lithium-ion energy storage rooms. */
-export const LITHIUM_ION = { essCutoff_hr: 2 };
+/**
+ * DS 5-33 (January 2017, interim revision April 2025): indoor lithium-ion
+ * battery energy storage. 2.3.4.2: 2-hr cutoff room; 2.4.1: 0.3 gpm/ft² over
+ * the whole room plus 250 gpm hose; 2.4.2: 45 min per adjacent rack; 2.4.3:
+ * smoke detection.
+ */
+export const LITHIUM_ION = { essCutoff_hr: 2, essDensity_gpm_ft2: 0.3, essHose_gpm: 250, minutesPerRack: 45 };
 
 /** DS 3-7: a fire pump should meet the demand within 150% of its rated flow. */
 export const FIRE_PUMP = { maxDemandOverRated: 1.5, pressureAt150: 0.65 };

@@ -111,7 +111,11 @@
         "quantity_gal": 400,
         "cutoffRoom": false,
         "cutoffRating_hr": null,
-        "spillContainment": false
+        "spillContainment": false,
+        "containerType": "metal",
+        "containerSize_gal": 55,
+        "flashPointAbove200F": false,
+        "waterMiscible": false
       },
       "smokeDetection": false
     },

@@ -1,6 +1,6 @@
 import { inRackMaxIncrement, LITHIUM_ION } from "../criteria";
 import type { Rule } from "../types";
-import { needs, type Result } from "./helpers";
+import { fmt, needs, type Result } from "./helpers";
 
 /** Rules added for in-rack sprinklers, draft curtains, roof-mounted solar and lithium-ion batteries. */
 export const hazardRules: Rule[] = [
@@ -108,21 +108,28 @@ export const hazardRules: Rule[] = [
         .filter((a) => a.lithiumIon && a.lithiumIon !== "none")
         .map((a): Result => {
           if (a.lithiumIon === "energy-storage-system") {
-            const n = needs({ sprinklered: a.sprinklered, lithiumIonCutoffRating_hr: a.lithiumIonCutoffRating_hr }, a.name);
+            const n = needs({ sprinklered: a.sprinklered, lithiumIonCutoffRating_hr: a.lithiumIonCutoffRating_hr, smokeDetection: a.smokeDetection }, a.name);
             if (n) return n;
+            const L = LITHIUM_ION;
+            const s = a.sprinkler;
             const problems: string[] = [];
             if (!a.sprinklered) problems.push("not sprinklered");
-            if (a.lithiumIonCutoffRating_hr! < LITHIUM_ION.essCutoff_hr) problems.push(`enclosed by a ${a.lithiumIonCutoffRating_hr} hr cutoff`);
-            const required = `Sprinklered room with a ${LITHIUM_ION.essCutoff_hr} hr cutoff`;
-            const actual = `${a.sprinklered ? "Sprinklered" : "Unsprinklered"}, ${a.lithiumIonCutoffRating_hr} hr`;
-            if (!problems.length) return { status: "pass", location: a.name, message: "Battery energy storage room is cut off and sprinklered.", required, actual };
+            if (a.lithiumIonCutoffRating_hr! < L.essCutoff_hr) problems.push(`enclosed by a ${a.lithiumIonCutoffRating_hr} hr cutoff (2.3.4.2)`);
+            if (!a.smokeDetection) problems.push("no smoke detection (2.4.3)");
+            if (a.sprinklered && s?.designDensity_gpm_ft2 != null && s.designDensity_gpm_ft2 < L.essDensity_gpm_ft2 - 1e-9)
+              problems.push(`designed for ${s.designDensity_gpm_ft2} gpm/ft² rather than ${L.essDensity_gpm_ft2} (2.4.1)`);
+            if (a.sprinklered && s?.designArea_ft2 != null && a.floorArea_ft2 != null && s.designArea_ft2 < a.floorArea_ft2 - 1e-6)
+              problems.push(`design area ${fmt(s.designArea_ft2)} ft² is less than the room (${fmt(a.floorArea_ft2)} ft²; 2.4.1)`);
+            const required = `${L.essCutoff_hr} hr cutoff room, smoke detection, sprinklers at ${L.essDensity_gpm_ft2} gpm/ft² over the whole room plus ${L.essHose_gpm} gpm hose`;
+            const actual = `${a.sprinklered ? "Sprinklered" : "Unsprinklered"}${s?.designDensity_gpm_ft2 != null ? ` at ${s.designDensity_gpm_ft2} gpm/ft² over ${fmt(s.designArea_ft2 ?? 0)} ft²` : ""}, ${a.lithiumIonCutoffRating_hr} hr, ${a.smokeDetection ? "smoke detection" : "no smoke detection"}`;
+            if (!problems.length) return { status: "pass", location: a.name, message: "Battery energy storage room is cut off, detected and sprinklered.", required, actual };
             return {
               status: "fail",
               location: a.name,
-              message: `Lithium-ion energy storage system ${problems.join(" and ")}.`,
+              message: `Lithium-ion energy storage system: ${problems.join("; ")}.`,
               required,
               actual,
-              recommendation: `Put the ESS in a ${LITHIUM_ION.essCutoff_hr} hr rated room with sprinklers over it, and keep it away from other storage.`,
+              recommendation: `Put the ESS in a ${LITHIUM_ION.essCutoff_hr} hr room with smoke detection and sprinklers at ${LITHIUM_ION.essDensity_gpm_ft2} gpm/ft² over the room; allow ${LITHIUM_ION.minutesPerRack} min of water per adjacent rack (DS 5-33 2.4.2).`,
             };
           }
           if (!a.sprinklered)

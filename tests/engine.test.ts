@@ -1,3 +1,4 @@
+import { emptySprinkler } from "../src/shared/model";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { evaluate } from "../src/shared/engine";
@@ -165,7 +166,15 @@ describe("hazard rules", () => {
     expect(statusOf(evaluate(m), "lithium-ion", a.name)[0]).toBe("fail");
     a.lithiumIonCutoffRating_hr = 2;
     a.sprinklered = true;
+    a.smokeDetection = true;
+    a.sprinkler = { ...emptySprinkler(), designDensity_gpm_ft2: 0.3, designArea_ft2: a.floorArea_ft2 };
     expect(statusOf(evaluate(m), "lithium-ion", a.name)[0]).toBe("pass");
+    // DS 5-33 2.4.1: 0.3 gpm/ft² over the whole room; 2.4.3: smoke detection.
+    a.sprinkler.designArea_ft2 = (a.floorArea_ft2 ?? 0) / 2;
+    expect(statusOf(evaluate(m), "lithium-ion", a.name)[0]).toBe("fail");
+    a.sprinkler.designArea_ft2 = a.floorArea_ft2;
+    a.smokeDetection = false;
+    expect(statusOf(evaluate(m), "lithium-ion", a.name)[0]).toBe("fail");
   });
   it("flags steep ceilings over ESFR", () => {
     const m = base();

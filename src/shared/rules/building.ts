@@ -1,7 +1,7 @@
 import {
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
-  IGNITABLE,
+  ignitableCutoffRating,
   SNOW,
   WIND,
   requiredOpeningRating,
@@ -305,19 +305,29 @@ export const specialHazardRules: Rule[] = [
         .filter((a) => a.ignitableLiquids || a.occupancy === "ignitable-liquid-storage")
         .map((a): Result => {
           const il = a.ignitableLiquids;
-          const n = needs({ "ignitableLiquids.quantity_gal": il?.quantity_gal }, a.name);
+          const n = needs({ "ignitableLiquids.containerType": il?.containerType, "ignitableLiquids.containerSize_gal": il?.containerSize_gal }, a.name);
           if (n) return n;
-          if (il!.quantity_gal! <= IGNITABLE.cutoffThreshold_gal) return { status: "pass", location: a.name, message: `${il!.quantity_gal} gal is within the small-quantity allowance.` };
-          const n2 = needs({ "ignitableLiquids.cutoffRoom": il!.cutoffRoom, "ignitableLiquids.spillContainment": il!.spillContainment }, a.name);
+          const plastic = il!.containerType === "plastic-glass";
+          const n1 = plastic ? needs({ "ignitableLiquids.waterMiscible": il!.waterMiscible, ...(il!.waterMiscible ? {} : { "ignitableLiquids.flashPointAbove200F": il!.flashPointAbove200F }) }, a.name) : null;
+          if (n1) return n1;
+          const req = ignitableCutoffRating(il!.containerType!, il!.containerSize_gal!, il!.flashPointAbove200F, il!.waterMiscible)!;
+          const sprinklerProblem = a.hazardCategory && a.hazardCategory !== "HC-3" ? `sprinklers designed for ${a.hazardCategory} rather than a DS 7-29 ignitable-liquid design` : null;
+          if (req.warehouseOk && !il!.cutoffRoom) {
+            const required = `No cutoff needed for ${req.basis} (Table 2.2.1.1.B, location 5), with DS 7-29 sprinkler protection`;
+            if (!sprinklerProblem) return { status: "pass", location: a.name, message: `${req.basis}: may be stored in a general-purpose warehouse protected to DS 7-29.`, required };
+            return { status: "fail", location: a.name, message: `Ignitable liquids (${req.basis}): ${sprinklerProblem}.`, required, actual: sprinklerProblem, recommendation: "Protect the storage with a DS 7-29 sprinkler design." };
+          }
+          const n2 = needs({ "ignitableLiquids.cutoffRoom": il!.cutoffRoom, ...(il!.cutoffRoom ? { "ignitableLiquids.spillContainment": il!.spillContainment } : {}) }, a.name);
           if (n2) return n2;
+          const wall = req.hours ? `${req.hours}-hr fire-rated` : "noncombustible";
           const problems: string[] = [];
-          if (!il!.cutoffRoom) problems.push("not in a cutoff room");
-          else if ((il!.cutoffRating_hr ?? 0) < IGNITABLE.minCutoffRating_hr) problems.push(`cutoff rated ${il!.cutoffRating_hr ?? 0} hr`);
-          if (!il!.spillContainment) problems.push("no spill containment/drainage");
-          if (a.hazardCategory && a.hazardCategory !== "HC-3") problems.push(`sprinklers designed for ${a.hazardCategory} rather than an ignitable-liquid design`);
-          const required = `Cutoff room ≥ ${IGNITABLE.minCutoffRating_hr} hr, spill containment, DS 7-29 sprinkler design`;
+          if (!il!.cutoffRoom) problems.push(`not in a cutoff room (${req.basis} need a ${wall} cutoff)`);
+          else if ((il!.cutoffRating_hr ?? 0) < req.hours) problems.push(`cutoff wall rated ${il!.cutoffRating_hr ?? 0} hr; ${req.basis} need ${req.hours} hr`);
+          if (il!.cutoffRoom && !il!.spillContainment) problems.push("no emergency drainage or containment (2.2.2.1)");
+          if (sprinklerProblem) problems.push(sprinklerProblem);
+          const required = `Cutoff room with ${wall} wall to the building (Table 2.2.1.1.B), drainage or containment (Tables 2.2.2.1.A/B), DS 7-29 sprinkler design`;
           if (!problems.length) return { status: "pass", location: a.name, message: "Ignitable liquids are cut off and contained.", required };
-          return { status: "fail", location: a.name, message: `${fmt(il!.quantity_gal!)} gal of ignitable liquids: ${problems.join("; ")}.`, required, actual: problems.join("; "), recommendation: "Move the liquids into a rated cutoff room with containment and drainage and protect per DS 7-29." };
+          return { status: "fail", location: a.name, message: `Ignitable liquids: ${problems.join("; ")}.`, required, actual: problems.join("; "), recommendation: `Keep the liquids in a cutoff room with a ${wall} wall, drainage or containment, and DS 7-29 sprinkler protection.` };
         });
     },
   },
@@ -355,7 +365,7 @@ export const specialHazardRules: Rule[] = [
         const req = transformerSeparation(t.fluid!, t.volume_gal!, t.adjacentWall!);
         const required = `≥ ${req} ft from a ${t.adjacentWall} wall (${fmt(t.volume_gal!)} gal ${t.fluid})`;
         if (t.distanceToBuilding_ft! >= req) return { status: "pass", location: t.name, message: "Separation is sufficient.", required, actual: `${t.distanceToBuilding_ft} ft` };
-        return { status: "fail", location: t.name, message: `Transformer is ${fmt(req - t.distanceToBuilding_ft!)} ft too close to the building.`, required, actual: `${t.distanceToBuilding_ft} ft`, recommendation: "Relocate the transformer, upgrade the exposed wall to 2-hr fire-rated construction, or add a water-spray system (DS 5-4)." };
+        return { status: "fail", location: t.name, message: `Transformer is ${fmt(req - t.distanceToBuilding_ft!)} ft too close to the building.`, required, actual: `${t.distanceToBuilding_ft} ft`, recommendation: "Relocate the transformer, or use another option of DS 5-4 2.3.1.1.1: a 2-hr fire barrier sized per Table 2.3.1.1.1-2, a 3-hr barrier at 5 ft, or water spray on the transformer or the exposed wall." };
       });
     },
   },
