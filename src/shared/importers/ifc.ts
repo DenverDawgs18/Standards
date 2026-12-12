@@ -346,7 +346,7 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     const m = rating?.match(/1-(\d+)/);
     if (m) model.construction.roof.windRatingClass = Number(m[1]);
     const hail = str(prop(r.id, "FM_HailRating", "HailRating"));
-    if (hail === "SH" || hail === "MH") model.construction.roof.hailRating = hail;
+    if (hail === "VSH" || hail === "SH" || hail === "MH") model.construction.roof.hailRating = hail;
   }
   const elevations = storeys.map((s) => num(s.args[9])).filter((n): n is number => n !== null);
   if (elevations.length >= 2) {

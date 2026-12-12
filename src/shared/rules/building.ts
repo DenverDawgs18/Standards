@@ -2,10 +2,12 @@ import {
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
   ignitableCutoffRating,
+  HAIL_RATINGS,
   SNOW,
   WIND,
   requiredOpeningRating,
   transformerSeparation,
+  VENTS,
 } from "../criteria";
 import type { Rule } from "../types";
 import { fmt, hr, needs, type Result } from "./helpers";
@@ -157,8 +159,9 @@ export const naturalHazardRules: Rule[] = [
       if (m.site.hailZone === "none") return [{ status: "pass", message: "Site is outside FM hail zones." }];
       const h = m.construction.roof.hailRating;
       if (h === null) return [needs({ "roof.hailRating": null })!];
-      const ok = m.site.hailZone === "severe" ? h === "SH" : h === "SH" || h === "MH";
-      const required = m.site.hailZone === "severe" ? "Severe hail (SH) rated cover" : "Moderate (MH) or severe (SH) hail rated cover";
+      const okRatings: readonly string[] = HAIL_RATINGS[m.site.hailZone!];
+      const ok = okRatings.includes(h);
+      const required = `${okRatings.join(", ")} rated roof assembly (DS 1-34 2.2, Table 2.3-1)`;
       if (ok) return [{ status: "pass", message: "Roof cover hail rating suits the zone.", required, actual: h }];
       return [{ status: "fail", message: `Site is in a ${m.site.hailZone} hail zone but the roof cover is rated ${h}.`, required, actual: h, recommendation: "Use an FM Approved roof cover with the matching hail rating (DS 1-34)." }];
     },
@@ -285,13 +288,15 @@ export const specialHazardRules: Rule[] = [
       const n = needs({ "systems.smokeVentsPresent": s.smokeVentsPresent, "systems.smokeVentsAutomatic": s.smokeVentsAutomatic });
       if (n) return [n];
       if (!s.smokeVentsAutomatic) return [{ status: "pass", message: "Roof vents are manually operated (fire service use)." }];
-      const ratings = m.areas.map((a) => a.sprinkler?.temperatureRating_F).filter((t): t is number => typeof t === "number");
-      const n2 = needs({ "systems.smokeVentOperatingTemp_F": s.smokeVentOperatingTemp_F, "areas[].sprinkler.temperatureRating_F": ratings.length ? ratings : null });
+      // DS 2-0 Fig. 2.5.2.1.3.2: automatic vents are acceptable with a thermal element of at least 360°F (180°C)
+      // (or manual operation). DS 1-10 2.2.2 covers FM Approved vents where the AHJ requires them.
+      const n2 = needs({ "systems.smokeVentOperatingTemp_F": s.smokeVentOperatingTemp_F });
       if (n2) return [n2];
-      const maxSpr = Math.max(...ratings);
-      if (s.smokeVentOperatingTemp_F! > maxSpr)
-        return [{ status: "pass", message: "Automatic vents operate after the sprinklers.", required: `> ${maxSpr}°F`, actual: `${s.smokeVentOperatingTemp_F}°F` }];
-      return [{ status: "fail", message: "Automatic vents can open before the sprinklers, venting heat that sprinklers need to operate and opening more heads than designed.", required: `Operating temperature above the ${maxSpr}°F sprinklers, or manual operation`, actual: `${s.smokeVentOperatingTemp_F}°F`, recommendation: "Convert vents to manual operation or use links rated higher than the sprinklers (DS 1-10)." }];
+      const ratings = m.areas.map((a) => a.sprinkler?.temperatureRating_F).filter((t): t is number => typeof t === "number");
+      const need = Math.max(VENTS.minThermalElement_F, ...ratings.map((r) => r + 1));
+      if (s.smokeVentOperatingTemp_F! >= need)
+        return [{ status: "pass", message: "Automatic vents use thermal elements rated high enough to open after the sprinklers.", required: `≥ ${need}°F (DS 2-0 Fig. 2.5.2.1.3.2)`, actual: `${s.smokeVentOperatingTemp_F}°F` }];
+      return [{ status: "fail", message: "Automatic vents can open before the sprinklers, venting heat that sprinklers need to operate and opening more heads than designed.", required: `Thermal element ≥ ${need}°F, or manual operation kept closed`, actual: `${s.smokeVentOperatingTemp_F}°F`, recommendation: "Use vent thermal elements rated 360°F (180°C) or higher, convert vents to manual operation, or arrange them to open on sprinkler waterflow with a 10-minute delay (DS 2-0 Fig. 2.5.2.1.3.2)." }];
     },
   },
   {

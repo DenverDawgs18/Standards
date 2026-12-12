@@ -263,6 +263,16 @@ export const WIND = {
 };
 
 /**
+ * DS 1-34 (March 2018, interim revision October 2025) 2.2: roof cover hail
+ * rating by hail hazard area — very severe: VSH; severe: VSH or SH; moderate:
+ * VSH, SH or MH.
+ */
+/** DS 2-0 Fig. 2.5.2.1.3.2 (April 2025): automatic roof vents need thermal elements of at least 360°F (180°C). */
+export const VENTS = { minThermalElement_F: 360 } as const;
+
+export const HAIL_RATINGS = { "very-severe": ["VSH"], severe: ["VSH", "SH"], moderate: ["VSH", "SH", "MH"] } as const;
+
+/**
  * DS 1-54 (April 2021, interim revision October 2024) 2.2.1.1: flat-roof snow
  * load pf = 0.7 Ce Ct Is pg with pg from the ASCE 7-22 Risk Category III map,
  * Is = 1.0, Ce not less than 1.0 and Ct not less than 1.1 (1.2 unheated, 1.3

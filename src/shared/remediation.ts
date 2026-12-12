@@ -500,8 +500,8 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     };
   },
   "roof-hail": ({ m }) => ({
-    action: `Use a ${m.site.hailZone === "severe" ? "severe-hail (SH)" : "moderate-hail (MH)"} rated roof cover.`,
-    changes: [set("construction.roof.hailRating", m.site.hailZone === "severe" ? "SH" : "MH")],
+    action: `Use a ${{ "very-severe": "very-severe-hail (VSH)", severe: "severe-hail (SH)", moderate: "moderate-hail (MH)" }[m.site.hailZone as "severe"] ?? "hail"} rated roof assembly.`,
+    changes: [set("construction.roof.hailRating", ({ "very-severe": "VSH", severe: "SH", moderate: "MH" } as const)[m.site.hailZone as "severe"] ?? "SH")],
   }),
   "roof-snow": ({ m }) => {
     const req = Math.ceil(requiredRoofSnow(m.site.groundSnowLoad_psf!));
@@ -521,7 +521,7 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     changes: [set("systems.waterflowAlarm", true), set("systems.centralStationMonitoring", true)],
   }),
   "extinguisher-travel": () => ({ action: `Add extinguishers so no point is more than ${EXTINGUISHER_MAX_TRAVEL_FT} ft from one.`, changes: [set("systems.extinguisherMaxTravel_ft", EXTINGUISHER_MAX_TRAVEL_FT)] }),
-  "smoke-vents": () => ({ action: "Convert roof vents to manual operation for fire service use.", changes: [set("systems.smokeVentsAutomatic", false)] }),
+  "smoke-vents": () => ({ action: "Fit vent thermal elements rated 360°F (180°C) or convert roof vents to manual operation.", changes: [set("systems.smokeVentsAutomatic", false)] }),
   "ignitable-liquids": ({ m, i, area }) => {
     if (!area) return null;
     const il = area.ignitableLiquids;
