@@ -7,6 +7,7 @@ import { Classifier } from "./components/Classifier";
 import { Dashboard } from "./components/Dashboard";
 import { FixPlan } from "./components/FixPlan";
 import { Guide } from "./components/Guide";
+import { SiteBar } from "./components/SiteBar";
 import { ImportPanel } from "./components/ImportPanel";
 import { ModelEditor } from "./components/ModelEditor";
 
@@ -18,15 +19,33 @@ export interface LoadedModel {
   notes: string[];
   /** Original IFC text, kept so an export can add to the file instead of replacing it. */
   ifcText?: string;
+  /** Set when several buildings are checked together; model is members[index].model. */
+  site?: SiteState;
+}
+
+export interface SiteMember {
+  model: BuildingModel;
+  source: string;
+  ifcText?: string;
+}
+
+export interface SiteState {
+  name: string;
+  sharedWaterSupply: boolean;
+  index: number;
+  members: SiteMember[];
 }
 
 export function App() {
   const [loaded, setLoadedState] = useState<LoadedModel | null>(null);
   const [version, setVersion] = useState(0);
   const setLoaded = (l: LoadedModel) => {
-    setLoadedState(l);
+    // Keep the site's copy of the current building in step with edits.
+    const site = l.site && { ...l.site, members: l.site.members.map((m, i) => (i === l.site!.index ? { ...m, model: l.model, ifcText: l.ifcText } : m)) };
+    setLoadedState(site ? { ...l, site } : l);
     setVersion((v) => v + 1);
   };
+  const [adding, setAdding] = useState(false);
   const [view, setView] = useState<View>("import");
   const report = useMemo(() => (loaded ? evaluate(loaded.model) : null), [loaded]);
 
@@ -98,7 +117,27 @@ export function App() {
             {linkError}
           </p>
         )}
-        {view === "import" && <ImportPanel onLoaded={onLoaded} />}
+        {loaded?.site && view !== "import" && view !== "guide" && view !== "commodity" && (
+          <SiteBar
+            loaded={loaded}
+            onChange={(l, keepPlan) => (keepPlan ? setLoadedState(l) : setLoaded(l))}
+            onAdd={() => {
+              setAdding(true);
+              setView("import");
+            }}
+          />
+        )}
+        {view === "import" && (
+          <ImportPanel
+            key={adding ? "add" : "new"}
+            current={loaded}
+            addDefault={adding}
+            onLoaded={(l) => {
+              setAdding(false);
+              onLoaded(l);
+            }}
+          />
+        )}
         {view === "dashboard" && report && loaded && (
           <Dashboard report={report} loaded={loaded} onEditModel={() => setView("model")} onFixPlan={() => setView("fix")} />
         )}

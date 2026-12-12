@@ -57,7 +57,14 @@
         "arrangement": "rack",
         "height_ft": 35,
         "commodity": "cartoned-unexpanded-plastic",
-        "inRackSprinklers": false
+        "inRackSprinklers": false,
+        "rackType": "double-row",
+        "rackDepth_ft": 8,
+        "shelving": "none",
+        "transverseFlue_in": 6,
+        "transverseFlueSpacing_ft": 5,
+        "longitudinalFlue_in": 6,
+        "fluesAligned": true
       },
       "ignitableLiquids": null,
       "smokeDetection": false

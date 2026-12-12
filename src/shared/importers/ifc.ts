@@ -30,6 +30,8 @@ export interface IfcImportResult {
   stats: Record<string, number>;
   /** True when the file carried this app's full model (FM_Compliance.ModelJSON) and it was restored. */
   restored: boolean;
+  /** When the file has several IfcBuildings: the area, wall and transformer ids in each. */
+  buildings?: { name: string; ids: Set<string> }[];
 }
 
 /** What the exporter needs to add elements to an existing IFC file. */
@@ -381,10 +383,40 @@ export function parseIfc(text: string, fileName = "model.ifc"): IfcImportResult 
     }
   }
 
+  // ---- several buildings: group elements by the IfcBuilding they sit in ----
+  let buildingGroups: IfcImportResult["buildings"];
+  const buildingEnts = all("IFCBUILDING");
+  if (buildingEnts.length > 1 && !restored) {
+    const parentOf = new Map<number, number>();
+    for (const rel of all("IFCRELAGGREGATES")) {
+      if (!isRef(rel.args[4])) continue;
+      for (const c of (rel.args[5] as unknown[]) ?? []) if (isRef(c)) parentOf.set(c.ref, (rel.args[4] as Ref).ref);
+    }
+    const index = new Map(buildingEnts.map((b, i) => [b.id, i]));
+    const buildingOf = (id: number) => {
+      let x: number | undefined = id;
+      for (let hops = 0; x !== undefined && hops < 12; hops++) {
+        if (index.has(x)) return index.get(x)!;
+        x = parentOf.get(x) ?? containedIn.get(x);
+      }
+      return null;
+    };
+    buildingGroups = buildingEnts.map((b) => ({ name: str(b.args[2]) || str(b.args[7]) || `Building #${b.id}`, ids: new Set<string>() }));
+    const add = (entityId: number, id: string) => {
+      const i = buildingOf(entityId);
+      if (i !== null) buildingGroups![i].ids.add(id);
+    };
+    for (const sp of spaces) add(sp.id, `space-${sp.id}`);
+    for (const w of fireWalls.keys()) add(w, `wall-${w}`);
+    for (const t of all("IFCTRANSFORMER")) add(t.id, `tx-${t.id}`);
+    notes.push(`Found ${buildingEnts.length} buildings: ${buildingGroups.map((g) => `${g.name} (${[...g.ids].filter((x) => x.startsWith("space-")).length} spaces)`).join(", ")}. They open as one site.`);
+  }
+
   return {
     model,
     notes,
     restored,
+    ...(buildingGroups ? { buildings: buildingGroups } : {}),
     stats: {
       entities: entities.size,
       storeys: storeys.length,

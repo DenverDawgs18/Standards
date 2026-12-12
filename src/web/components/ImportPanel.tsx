@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { parseIfc } from "../../shared/importers/ifc";
 import { normalizeModel } from "../../shared/model";
-import type { LoadedModel } from "../App";
+import { normalizeSite, splitModel, uniqueNames } from "../../shared/site";
+import type { LoadedModel, SiteMember } from "../App";
 import { Projects } from "./Projects";
 import { COMMON_SCALES, planFromVectors, type PdfVectors } from "../../shared/importers/pdf-plan";
 import { readPdfVectors } from "../../shared/importers/pdf-read";
@@ -19,7 +20,22 @@ const SAMPLES = [
 
 type PendingPdf = { name: string; vectors: PdfVectors & { pages: number; pageNumber: number }; scale: number };
 
-export function ImportPanel({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
+export function ImportPanel({ onLoaded: deliver, current, addDefault = false }: { onLoaded: (l: LoadedModel) => void; current?: LoadedModel | null; addDefault?: boolean }) {
+  const [addToSite, setAddToSite] = useState(addDefault);
+  // With "add as another building", the new building(s) join the loaded model as one site.
+  const onLoaded = (l: LoadedModel) => {
+    if (!addToSite || !current) return deliver(l);
+    const old: SiteMember[] = current.site?.members ?? [{ model: current.model, source: current.source, ifcText: current.ifcText }];
+    const added: SiteMember[] = l.site?.members ?? [{ model: l.model, source: l.source, ifcText: l.ifcText }];
+    const names = uniqueNames([...old, ...added].map((m) => m.model));
+    const members = [...old, ...added].map((m, i) => ({ ...m, model: names[i] }));
+    const index = old.length;
+    deliver({
+      ...members[index],
+      notes: [...l.notes, `Added to the site as building ${index + 1} of ${members.length}.`],
+      site: { name: current.site?.name ?? `${current.model.name} site`, sharedWaterSupply: current.site?.sharedWaterSupply ?? true, index, members },
+    });
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -66,13 +82,15 @@ export function ImportPanel({ onLoaded }: { onLoaded: (l: LoadedModel) => void }
   async function readModelFile(name: string, text: string) {
     if (/\.ifc$/i.test(name) || text.startsWith("ISO-10303-21")) {
       setBusy("Reading IFC model…");
-      const { model, notes, stats, restored } = parseIfc(text, name);
-      onLoaded({
-        model,
-        ifcText: text,
-        source: `${name} (IFC: ${stats.spaces} spaces, ${stats.fireWalls} fire walls, ${stats.sprinklers} sprinklers)`,
-        notes: restored ? notes : [...notes, "IFC models rarely carry water supply, site hazard or sprinkler design data; fill these in on the Model tab or answer them in the fix plan."],
-      });
+      const { model, notes, stats, restored, buildings } = parseIfc(text, name);
+      const source = `${name} (IFC: ${stats.spaces} spaces, ${stats.fireWalls} fire walls, ${stats.sprinklers} sprinklers)`;
+      const allNotes = restored ? notes : [...notes, "IFC models rarely carry water supply, site hazard or sprinkler design data; fill these in on the Model tab or answer them in the fix plan."];
+      if (buildings) {
+        const members = splitModel(model, buildings).map((m) => ({ model: m, source: `${name} › ${m.name}`, ifcText: text }));
+        onLoaded({ ...members[0], notes: allNotes, site: { name: model.name, sharedWaterSupply: true, index: 0, members } });
+        return;
+      }
+      onLoaded({ model, ifcText: text, source, notes: allNotes });
       return;
     }
     let json: unknown;
@@ -80,6 +98,13 @@ export function ImportPanel({ onLoaded }: { onLoaded: (l: LoadedModel) => void }
       json = JSON.parse(text);
     } catch {
       throw new Error(`${name} is not valid JSON or IFC.`);
+    }
+    const site = normalizeSite(json);
+    if (site) {
+      const names = uniqueNames(site.site.buildings);
+      const members = names.map((m) => ({ model: m, source: `${name} › ${m.name}` }));
+      onLoaded({ ...members[0], notes: site.issues.map((i) => `Schema: ${i}`), site: { name: site.site.name, sharedWaterSupply: site.site.sharedWaterSupply, index: 0, members } });
+      return;
     }
     const { model, issues } = normalizeModel(json);
     onLoaded({ model, source: name, notes: issues.map((i) => `Schema: ${i}`) });
@@ -127,6 +152,11 @@ export function ImportPanel({ onLoaded }: { onLoaded: (l: LoadedModel) => void }
         </div>
         <h2>Drop a building model</h2>
         <p className="muted">IFC, JSON or a vector PDF floor plan — or click to choose a file</p>
+        {current && (
+          <label className="add-to-site" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+            <input type="checkbox" checked={addToSite} onChange={(e) => setAddToSite(e.target.checked)} /> Add as another building on the {current.site ? `“${current.site.name}”` : `“${current.model.name}”`} site
+          </label>
+        )}
         {busy && <p className="busy" role="status">{busy}</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </div>
