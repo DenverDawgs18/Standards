@@ -38,10 +38,10 @@ export const SOURCES = {
   "2-0": {
     dataSheet: "2-0",
     title: "Installation Guidelines for Automatic Sprinklers",
-    edition: "October 2021, interim revision July 2023",
+    edition: "October 2021, interim revision April 2025",
     confirmed: true,
-    checked: "2026-12-09",
-    note: "Spacing tables 2.5.2.1.1 / 2.5.4.1.1, obstruction rules 2.5.2.5 / 2.5.4.5 (Table 2.5.4.5.4.1) and temperature ratings (Table 2.5.1.1) checked against this edition.",
+    checked: "2026-12-12",
+    note: "Spacing tables 2.5.2.1.1 / 2.5.4.1.1, obstruction rules 2.5.2.5 / 2.5.4.5 (Table 2.5.4.5.4.1), wall distances and temperature ratings (Table 2.5.1.1) checked against this edition. The April 2025 revision changed ceiling-pocket guidance (not checked here) and wording only.",
   },
   "2-8": { dataSheet: "2-8", title: "Earthquake Protection for Water-Based Fire Protection Systems", edition: "not confirmed", confirmed: false },
   "2-81": { dataSheet: "2-81", title: "Fire Safety Inspections and Sprinkler System Maintenance", edition: "not confirmed", confirmed: false },
@@ -50,10 +50,10 @@ export const SOURCES = {
   "3-26": {
     dataSheet: "3-26",
     title: "Fire Protection for Nonstorage Occupancies",
-    edition: "April 2019",
+    edition: "April 2019, interim revision April 2025",
     confirmed: true,
-    checked: "2026-12-09",
-    note: "Table 2 design densities and areas (wet and dry, by ceiling height up to 100 ft), hose allowances (250/250/500 gpm), 60-minute duration and sprinkler temperature ratings checked against this edition. The K11.2EC / K14.0EC reductions in Table 2 note 2 are not applied.",
+    checked: "2026-12-12",
+    note: "Table 2.3.1.10 design densities and areas (with the K11.2EC / K14.0EC reduction of note 2 and K14.0 or larger above 60 ft), 7 psi minimum at the remote sprinkler, hose allowances (250/250/500 gpm), 60-minute duration, incidental and low-piled storage (Table 2.3.3.1, and the DS 8-9 solid-pile tables under 30 ft) and sprinkler selection checked against this edition.",
   },
   "4-5": { dataSheet: "4-5", title: "Portable Extinguishers", edition: "not confirmed", confirmed: false },
   "5-4": {
@@ -71,10 +71,10 @@ export const SOURCES = {
   "8-9": {
     dataSheet: "8-9",
     title: "Storage of Class 1, 2, 3, 4 and Plastic Commodities",
-    edition: "July 2021",
+    edition: "March 2010, interim revision July 2025",
     confirmed: true,
-    checked: "2026-12-09",
-    note: "Ceiling sprinkler spacing (Table 1), 3 ft deflector clearance (2.2.6), hose demand and duration (Table 14) and in-rack vertical increments (Fig. 15) checked against this edition. Commodity- and height-specific ceiling designs (Tables 2–11) are not encoded; take them from the data sheet.",
+    checked: "2026-12-12",
+    note: "Ceiling-level designs (Tables 2–11, 14a/14b; all 802 cells re-extracted from the July 2025 issue and unchanged), spacing (Table 1), 3 ft deflector clearance (2.2.6), hose demand and duration (Table 14) and in-rack vertical increments (Fig. 15) checked against this edition.",
   },
 } satisfies Record<string, CriteriaSource>;
 
@@ -95,7 +95,7 @@ export function sourceStatus(id: string, today = new Date()): SourceStatus {
   return today > due ? "review-due" : "current";
 }
 
-/** DS 3-26 (April 2019) 2.3.1.12–2.3.1.13: hose stream allowance and water supply duration. */
+/** DS 3-26 (interim revision April 2025) 2.3.1.12–2.3.1.13: hose stream allowance and water supply duration. */
 export const NONSTORAGE_DEMAND = {
   "HC-1": { hose_gpm: 250, duration_min: 60 },
   "HC-2": { hose_gpm: 250, duration_min: 60 },
@@ -103,7 +103,7 @@ export const NONSTORAGE_DEMAND = {
 } as const;
 
 /**
- * DS 3-26 (April 2019) Table 2: sprinkler design demand (density gpm/ft² over
+ * DS 3-26 (April 2019, interim revision April 2025) Table 2.3.1.10 (Table 2 in the 2019 issue): sprinkler design demand (density gpm/ft² over
  * area ft²) by hazard category, ceiling height and wet or dry system.
  * Preaction (non- or double-interlocked) counts as dry (2.3.1.7).
  */
@@ -134,7 +134,7 @@ const TABLE_3_26: Record<"HC-1" | "HC-2" | "HC-3", { upTo_ft: number; wet: [numb
  * height uses the up-to-30-ft column.
  */
 /**
- * DS 3-26 Table 2 note 2: for HC-2 and HC-3 with ceilings up to 30 ft, wet
+ * DS 3-26 Table 2.3.1.10 note 2: for HC-2 and HC-3 with ceilings up to 30 ft, wet
  * systems with K11.2EC or K14.0EC upright 160°F sprinklers may use a reduced design.
  */
 export const EC_REDUCTION = {
@@ -153,7 +153,7 @@ export function nonstorageDesign(
   if (sprinkler && hazard !== "HC-1" && (ceiling_ft ?? 0) <= 30 && (system ?? "wet") === "wet" && sprinkler.coverage === "extended" && sprinkler.orientation === "upright") {
     const k = sprinkler.kFactor;
     const r = k != null && Math.abs(k - 11.2) < 0.05 ? EC_REDUCTION["11.2"] : k != null && Math.abs(k - 14) < 0.05 ? EC_REDUCTION["14"] : null;
-    if (r) return { ...r, basis: `Table 2 note 2 (K${k}EC upright)` };
+    if (r) return { ...r, basis: `Table 2.3.1.10 note 2 (K${k}EC upright)` };
   }
   return nonstorageTableDesign(hazard, ceiling_ft, system);
 }
@@ -202,7 +202,7 @@ export function sprinklerSpacing(type: "standard-spray" | "esfr" | "control-mode
 }
 
 /**
- * DS 3-26 (April 2019) 2.3.2–2.3.4: incidental and low-piled storage.
+ * DS 3-26 (interim revision April 2025) 2.3.2–2.3.4: incidental and low-piled storage.
  * Class 1–3 up to 10 ft high and plastics up to 6 ft high stay under DS 3-26;
  * higher storage goes to DS 8-9. DS 3-26 gives no limit for Class 4, so it is
  * held to the plastics limit (6 ft).
@@ -237,7 +237,7 @@ export const DRY_DELIVERY_S = {
  */
 export const WALL_DISTANCE = { min_ft: 4 / 12, maxFraction: 0.5, cornerFraction: 0.75, obtuseCornerFraction: 0.71 };
 
-/** DS 8-9 (July 2021) storage limits. Ceiling-height limits come from the design tables (storage-tables.ts). */
+/** DS 8-9 (interim revision July 2025) storage limits. Ceiling-height limits come from the design tables (storage-tables.ts). */
 export const STORAGE = {
   /** 2.2.6: between the top of storage and the ceiling-level sprinkler deflectors. */
   minDeflectorClearance_ft: 3,
@@ -351,7 +351,7 @@ export function obstructionRule(kind: string, width_ft: number, storageSprinkler
 export const SLOPE = { esfrMax_deg: (Math.atan(2 / 12) * 180) / Math.PI };
 
 /**
- * DS 8-9 (July 2021) Fig. 15: recommended vertical increments between in-rack
+ * DS 8-9 (interim revision July 2025) Fig. 15: recommended vertical increments between in-rack
  * sprinkler levels, by the highest commodity hazard (racks without solid shelves
  * or open-top containers). Unknown commodity → 10 ft.
  */
@@ -371,7 +371,7 @@ export function inRackMaxIncrement(commodity: string | null | undefined): number
   return (commodity && IN_RACK_INCREMENT_FT[commodity]) || IN_RACK.maxVerticalSpacing_ft;
 }
 
-/** DS 8-9 (July 2021) Table 14: hose demand and duration by number of sprinklers in the ceiling design. */
+/** DS 8-9 (interim revision July 2025) Table 14: hose demand and duration by number of sprinklers in the ceiling design. */
 export function storageHoseDuration(sprinklers: number, extendedCoverage = false): { hose_gpm: number; duration_min: number } {
   const [a, b] = extendedCoverage ? [6, 9] : [12, 19];
   if (sprinklers <= a) return { hose_gpm: 250, duration_min: 60 };

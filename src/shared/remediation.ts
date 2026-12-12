@@ -1,4 +1,4 @@
-import {
+import { HYDRAULICS,
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
   IGNITABLE,
@@ -145,11 +145,13 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
   const lowPiled = category === "low-piled" && a.ceilingHeight_ft !== null && !!a.storage?.commodity;
   let options = optionsFor(system);
   if (lowPiled) {
-    // DS 3-26 Table 3: wet systems only; hose by hazard category, 60 min.
-    options = lowPiledOptions(a.storage!.commodity!, a.ceilingHeight_ft!).sort((x, y) => optionFlow(x) - optionFlow(y) || x.sprinklers - y.sprinklers);
-    if (options.length && system !== "wet") {
+    // DS 3-26 Table 2.3.3.1 (wet only) or, under 30 ft, DS 8-9 solid-pile tables; hose by hazard category, 60 min.
+    const lp = (sys: typeof system) => lowPiledOptions(a.storage!.commodity!, a.ceilingHeight_ft!, { systemType: sys }).sort((x, y) => optionFlow(x) - optionFlow(y) || x.sprinklers - y.sprinklers);
+    options = lp(system);
+    if (!options.length && system !== "wet" && lp("wet").length) {
+      options = lp("wet");
       system = "wet";
-      notes.push("DS 3-26 Table 3 covers wet systems only, so a wet system is proposed.");
+      notes.push("DS 3-26 Table 2.3.3.1 covers wet systems only, so a wet system is proposed.");
     }
   }
   if (!lowPiled && !options.length && system !== "wet" && !opts.systemType && optionsFor("wet").length) {
@@ -181,7 +183,7 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
     } else s.push(set("deflectorToTopOfStorage_ft", round(clearance)));
     notes.push(
       lowPiled
-        ? `Low-piled storage, DS 3-26 Table 3: ${describeOption(o)}; hose by hazard category, 60 min.${o.note ? ` ${o.note}` : ""}`
+        ? `Low-piled storage, ${o.table.startsWith("3-26") ? "DS 3-26 Table 2.3.3.1" : "DS 8-9 solid-pile table (DS 3-26 2.3.3.1.1)"}: ${describeOption(o)}; hose by hazard category, 60 min.${o.note ? ` ${o.note}` : ""}`
         : `Design from DS 8-9: ${describeOption(o)}, with ${o.hose_gpm} gpm hose for ${o.duration_min} min.${o.maxWaterDelivery_s ? ` Water delivery within ${o.maxWaterDelivery_s} s; aisles at least ${o.minAisle_ft} ft.` : ""}`,
     );
     const alt = options.slice(1, 3).map(describeOption);
@@ -330,6 +332,8 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     const notes: string[] = [];
     const dry = s.systemType === "dry" || s.systemType === "preaction";
     if ((area!.ceilingHeight_ft ?? 0) > 60 && s.response === "standard") changes.push(set(ap(i, "sprinkler.response"), "quick"));
+    if ((area!.ceilingHeight_ft ?? 0) > 60 && s.kFactor != null && s.kFactor < 14) changes.push(set(ap(i, "sprinkler.kFactor"), 16.8));
+    if (s.designPressure_psi != null && s.designPressure_psi < HYDRAULICS.minEndPressure_psi) changes.push(set(ap(i, "sprinkler.designPressure_psi"), HYDRAULICS.minEndPressure_psi));
     if (dry && s.coverage === "extended") changes.push(set(ap(i, "sprinkler.coverage"), "standard"));
     if (dry && s.response === "quick" && area!.hazardCategory === "HC-3") {
       if ((area!.ceilingHeight_ft ?? 0) > 60) {

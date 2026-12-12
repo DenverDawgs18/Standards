@@ -37,7 +37,7 @@ export const storageRules: Rule[] = [
   },
   {
     id: "low-piled-storage",
-    title: "Low-piled storage protected per DS 3-26 Table 3",
+    title: "Low-piled storage protected per DS 3-26 Table 2.3.3.1",
     dataSheet: "3-26",
     category: "Storage",
     severity: "high",
@@ -59,22 +59,22 @@ export const storageRules: Rule[] = [
           );
           if (n) return n;
           const label = `${st.height_ft} ft of ${tableCommodity(st.commodity!).replace(/-/g, " ")}${st.area_ft2 ? ` over ${fmt(st.area_ft2)} ft²` : ""}`;
-          if (s!.systemType !== "wet")
+          const all = lowPiledOptions(st.commodity!, a.ceilingHeight_ft!, { systemType: s!.systemType });
+          if (!all.length && s!.systemType !== "wet")
             return {
               status: "fail",
               location: a.name,
-              message: `${label} is low-piled storage; DS 3-26 Table 3 gives wet-system designs only.`,
-              required: "Wet system per DS 3-26 Table 3, or a DS 8-9 design",
+              message: `${label} is low-piled storage; DS 3-26 Table 2.3.3.1 gives wet-system designs only${a.ceilingHeight_ft! < 30 ? ", and the DS 8-9 solid-pile tables have no dry design here" : ""}.`,
+              required: "Wet system per DS 3-26 Table 2.3.3.1, or a DS 8-9 design",
               actual: `${s!.systemType} system`,
               recommendation: "Use a wet system over the storage, or protect it to DS 8-9.",
             };
-          const all = lowPiledOptions(st.commodity!, a.ceilingHeight_ft!);
           if (!all.length)
             return {
               status: "fail",
               location: a.name,
-              message: `DS 3-26 Table 3 has no design for ${label} under a ${a.ceilingHeight_ft} ft ceiling.`,
-              required: "Ceiling within Table 3 (up to 60 ft), or protection per DS 8-9",
+              message: `DS 3-26 Table 2.3.3.1 has no design for ${label} under a ${a.ceilingHeight_ft} ft ceiling.`,
+              required: "Ceiling within Table 2.3.3.1 (up to 60 ft), or protection per DS 8-9",
               actual: `${a.ceilingHeight_ft} ft ceiling`,
               recommendation: "Protect the storage per DS 8-9.",
             };
@@ -84,17 +84,17 @@ export const storageRules: Rule[] = [
             return {
               status: "fail",
               location: a.name,
-              message: `Table 3 has no design for ${label} with these sprinklers (K${s!.kFactor ?? "?"}${s!.orientation ? ` ${s!.orientation}` : ""}${s!.response ? ` ${s!.response}-response` : ""}).`,
+              message: `Table 2.3.3.1 has no design for ${label} with these sprinklers (K${s!.kFactor ?? "?"}${s!.orientation ? ` ${s!.orientation}` : ""}${s!.response ? ` ${s!.response}-response` : ""}).`,
               required: best.join("; "),
               actual: `K${s!.kFactor ?? "?"}`,
-              recommendation: `Use sprinklers with a Table 3 design, for example ${best[0]}.`,
+              recommendation: `Use sprinklers with a Table 2.3.3.1 design, for example ${best[0]}.`,
             };
           const nn = needs({ "sprinkler.designSprinklerCount": s!.designSprinklerCount, "sprinkler.designPressure_psi": s!.designPressure_psi }, a.name);
-          if (nn) return { ...nn, message: `${nn.message} Table 3 designs for this sprinkler: ${best.join("; ")}.` };
+          if (nn) return { ...nn, message: `${nn.message} Table 2.3.3.1 designs for this sprinkler: ${best.join("; ")}.` };
           const actual = `${s!.designSprinklerCount} sprinklers @ ${s!.designPressure_psi} psi`;
           const met = matching.find((o) => s!.designSprinklerCount! >= o.sprinklers && s!.designPressure_psi! >= o.psi - 1e-9);
           if (met) return { status: "pass", location: a.name, message: `Design meets ${describeOption(met)}.`, required: `≥ ${met.sprinklers} @ ${met.psi} psi`, actual };
-          return { status: "fail", location: a.name, message: `The design (${actual}) is below DS 3-26 Table 3 for ${label}.`, required: best.join("; "), actual, recommendation: `Design for ${best[0]}.` };
+          return { status: "fail", location: a.name, message: `The design (${actual}) is below DS 3-26 Table 2.3.3.1 for ${label}.`, required: best.join("; "), actual, recommendation: `Design for ${best[0]}.` };
         });
     },
   },

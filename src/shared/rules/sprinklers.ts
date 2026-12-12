@@ -1,4 +1,4 @@
-import {
+import { HYDRAULICS,
   MIN_HAZARD_BY_OCCUPANCY,
   nonstorageDesign,
   sprinklerSpacing,
@@ -10,7 +10,7 @@ import type { Area } from "../model";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
 
-/** Storage protected by storage tables (DS 8-9, or DS 3-26 Table 3 for low-piled), not by hazard-category density. */
+/** Storage protected by storage tables (DS 8-9, or DS 3-26 Table 2.3.3.1 for low-piled), not by hazard-category density. */
 const isStorageArea = (a: Area) => {
   const c = storageCategory(a);
   return c === "low-piled" || (c === "ds8-9" && a.storage?.height_ft != null);
@@ -94,13 +94,13 @@ export const sprinklerRules: Rule[] = [
             return {
               status: "fail",
               location: a.name,
-              message: `DS 3-26 Table 2 gives no ${s!.systemType} design for a ${a.ceilingHeight_ft} ft ceiling.`,
+              message: `DS 3-26 Table 2.3.1.10 gives no ${s!.systemType} design for a ${a.ceilingHeight_ft} ft ceiling.`,
               required: a.ceilingHeight_ft! > 100 ? "Ceiling up to 100 ft" : "Wet system above 60 ft",
               actual,
               recommendation: "Use a wet system; for ceilings above 100 ft consult FM.",
             };
           const reqArea = crit.area_ft2;
-          const required = `${crit.density_gpm_ft2} gpm/ft² over ${fmt(reqArea)} ft² (DS 3-26 ${crit.basis ?? `Table 2, ${s!.systemType}, ${a.ceilingHeight_ft} ft ceiling`})${crit.minSprinklers ? `, at least ${crit.minSprinklers} sprinklers` : ""}`;
+          const required = `${crit.density_gpm_ft2} gpm/ft² over ${fmt(reqArea)} ft² (DS 3-26 ${crit.basis ?? `Table 2.3.1.10, ${s!.systemType}, ${a.ceilingHeight_ft} ft ceiling`})${crit.minSprinklers ? `, at least ${crit.minSprinklers} sprinklers` : ""}`;
           const lowDensity = s!.designDensity_gpm_ft2! + 1e-9 < crit.density_gpm_ft2;
           const smallArea = s!.designArea_ft2! < reqArea;
           if (!lowDensity && !smallArea) return { status: "pass", location: a.name, message: "Design density and area meet the criteria.", required, actual };
@@ -204,7 +204,7 @@ export const sprinklerRules: Rule[] = [
   },
   {
     id: "nonstorage-sprinkler-selection",
-    title: "Sprinkler response, coverage and rating suit the system",
+    title: "Sprinkler response, coverage, K-factor and pressure suit the system",
     dataSheet: "3-26",
     category: "Sprinkler protection",
     severity: "medium",
@@ -215,18 +215,27 @@ export const sprinklerRules: Rule[] = [
           const s = a.sprinkler!;
           const dry = s.systemType === "dry" || s.systemType === "preaction";
           const high = (a.ceilingHeight_ft ?? 0) > 60;
-          if (!high && !dry) return [];
+          const lowPressure = s.designPressure_psi != null && s.designPressure_psi < HYDRAULICS.minEndPressure_psi;
+          if (!high && !dry && !lowPressure) return [];
           const n = needs(
-            { "sprinkler.response": s.response, ...(dry ? { "sprinkler.coverage": s.coverage } : {}) },
+            { ...(high || dry ? { "sprinkler.response": s.response } : {}), ...(dry ? { "sprinkler.coverage": s.coverage } : {}), ...(high ? { "sprinkler.kFactor": s.kFactor } : {}) },
             a.name,
           );
           if (n) return [n];
           const problems: string[] = [];
           if (high && s.response === "standard") problems.push("standard-response sprinklers are not used above 60 ft (2.3.1.6)");
+          if (high && s.kFactor! < 14 - 1e-9) problems.push(`designs for ceilings over 60 ft use K14.0 or larger sprinklers (2.3.1.10.1); these are K${s.kFactor}`);
+          if (lowPressure) problems.push(`the most remote sprinkler needs at least ${HYDRAULICS.minEndPressure_psi} psi (2.3.1.11); the design gives ${s.designPressure_psi} psi`);
           if (dry && s.coverage === "extended") problems.push("dry systems use standard-coverage sprinklers (2.3.1.6.1)");
           if (dry && s.response === "quick" && a.hazardCategory === "HC-3") problems.push("quick-response sprinklers on dry systems are only for HC-1 and HC-2 (2.3.1.6.1)");
-          const actual = `${s.response} response${dry ? `, ${s.coverage} coverage, ${s.systemType}` : ""}${high ? `, ${a.ceilingHeight_ft} ft ceiling` : ""}`;
-          const required = [high && "Quick response above 60 ft", dry && "Dry: standard coverage; standard response (quick allowed for HC-1/HC-2)"].filter(Boolean).join("; ");
+          const actual = `${s.response ?? "?"} response${dry ? `, ${s.coverage} coverage, ${s.systemType}` : ""}${high ? `, K${s.kFactor}, ${a.ceilingHeight_ft} ft ceiling` : ""}${lowPressure ? `, ${s.designPressure_psi} psi` : ""}`;
+          const required = [
+            high && "Quick response and K14.0 or larger above 60 ft",
+            dry && "Dry: standard coverage; standard response (quick allowed for HC-1/HC-2)",
+            `At least ${HYDRAULICS.minEndPressure_psi} psi at the most remote sprinkler`,
+          ]
+            .filter(Boolean)
+            .join("; ");
           if (!problems.length) return [{ status: "pass", location: a.name, message: "Sprinkler selection suits the system and ceiling.", required, actual }];
           return [
             {

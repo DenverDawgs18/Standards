@@ -273,7 +273,19 @@ describe("DS 3-26 storage and selection rules, DS 2-0 wall distances", () => {
     a.sprinkler = { ...a.sprinkler!, response: "standard" };
     expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual(["fail"]);
     a.sprinkler.response = "quick";
+    // DS 3-26 (Oct 2024 interim revision) 2.3.1.10.1: K14.0 or larger above 60 ft.
+    a.sprinkler.kFactor = 11.2;
+    expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual(["fail"]);
+    a.sprinkler.kFactor = 16.8;
     expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual(["pass"]);
+  });
+  it("needs 7 psi at the most remote sprinkler (DS 3-26 2.3.1.11)", () => {
+    const m = office();
+    const a = m.areas[0];
+    a.sprinkler = { ...a.sprinkler!, designPressure_psi: 5 };
+    expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual(["fail"]);
+    a.sprinkler.designPressure_psi = 7;
+    expect(statusOf(evaluate(m), "nonstorage-sprinkler-selection", a.name)).toEqual([]);
   });
   it("measures wall and corner distances", () => {
     const room = [{ x_ft: 0, y_ft: 0 }, { x_ft: 30, y_ft: 0 }, { x_ft: 30, y_ft: 30 }, { x_ft: 0, y_ft: 30 }];

@@ -4,8 +4,10 @@
  * from, so a change to the encoded criteria that drifts from the data sheet
  * fails here.
  *
- * Editions: DS 2-0 October 2021 (interim revision July 2023), DS 3-26 April 2019,
- * DS 8-9 July 2021.
+ * Editions: DS 2-0 October 2021 (interim revision April 2025), DS 3-26 April 2019
+ * (interim revision April 2025), DS 8-9 (interim revision July 2025). The 2025
+ * revisions left the DS 2-0 and DS 8-9 values here unchanged; DS 3-26 renumbered
+ * Tables 2 and 3 as 2.3.1.10 and 2.3.3.1 and changed some low-piled cells.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -31,8 +33,8 @@ function cell(c: Commodity, arr: "rack" | "solid-pile", ceiling: number, system:
   );
 }
 
-describe("DS 3-26 (April 2019)", () => {
-  // Table 2, page 5: [hazard, ceiling, wet, dry]
+describe("DS 3-26 (April 2019, interim revision April 2025)", () => {
+  // Table 2.3.1.10, page 6: [hazard, ceiling, wet, dry]
   const table2: [("HC-1" | "HC-2" | "HC-3"), number, [number, number], [number, number] | null][] = [
     ["HC-1", 30, [0.1, 1500], [0.1, 1500]],
     ["HC-1", 45, [0.2, 2500], [0.2, 3500]],
@@ -70,7 +72,7 @@ describe("DS 3-26 (April 2019)", () => {
     expect(incidentalMaxArea("cartoned-expanded-plastic", "HC-2")).toBe(64);
     expect(incidentalMaxArea("cartoned-expanded-plastic", "HC-1")).toBeNull(); // plastics: HC-2 and HC-3 only
   });
-  // Table 3, page 7: [commodity, ceiling, orientation, response, K, n, psi]
+  // Table 2.3.3.1, page 9: [commodity, ceiling, orientation, response, K, n, psi]
   const table3: [Commodity, number, "pendent" | "upright", "quick" | "standard", number, boolean, number, number][] = [
     ["cartoned-expanded-plastic", 30, "pendent", "quick", 25.2, true, 6, 52],
     ["cartoned-expanded-plastic", 45, "pendent", "quick", 11.2, false, 25, 16],
@@ -78,14 +80,28 @@ describe("DS 3-26 (April 2019)", () => {
     ["cartoned-expanded-plastic", 30, "upright", "quick", 14, true, 6, 73],
     ["uncartoned-unexpanded-plastic", 60, "pendent", "quick", 25.2, false, 10, 40],
     ["uncartoned-unexpanded-plastic", 30, "upright", "standard", 16.8, false, 25, 22],
+    // Cells changed or added in the October 2024 interim revision.
+    ["cartoned-expanded-plastic", 30, "pendent", "standard", 25.2, false, 25, 7],
+    ["uncartoned-unexpanded-plastic", 30, "pendent", "standard", 25.2, false, 25, 10],
+    ["uncartoned-unexpanded-plastic", 30, "upright", "standard", 25.2, false, 25, 10],
+    ["uncartoned-unexpanded-plastic", 30, "pendent", "quick", 25.2, true, 12, 38],
+    ["uncartoned-unexpanded-plastic", 30, "pendent", "standard", 14, false, 25, 32],
+    ["uncartoned-unexpanded-plastic", 30, "pendent", "standard", 19.6, false, 25, 16],
+    ["uncartoned-unexpanded-plastic", 30, "pendent", "standard", 25.2, true, 25, 50],
+    ["uncartoned-unexpanded-plastic", 30, "upright", "quick", 25.2, true, 12, 38],
   ];
-  it.each(table3)("Table 3: %s, %s ft, %s %s K%s (EC %s) = %s @ %s", (c, h, orientation, response, k, ec, n, psi) => {
+  it.each(table3)("Table 2.3.3.1: %s, %s ft, %s %s K%s (EC %s) = %s @ %s", (c, h, orientation, response, k, ec, n, psi) => {
     const o = lowPiledOptions(c, h, { kFactor: k, orientation, response, coverage: ec ? "extended" : "standard" }).find((x) => x.rowCeiling_ft === h);
     expect(o).toMatchObject({ sprinklers: n, psi });
   });
-  it("Table 3: no SR design above 30 ft; UUP upright has no 60 ft row", () => {
+  it("Table 2.3.3.1: no SR design above 30 ft; UUP upright has no 60 ft row", () => {
     expect(lowPiledOptions("cartoned-expanded-plastic", 45, { response: "standard" })).toEqual([]);
     expect(lowPiledOptions("uncartoned-unexpanded-plastic", 60, { orientation: "upright" })).toEqual([]);
+  });
+  it("2.3.3.1.1: under a 30 ft ceiling the DS 8-9 solid-pile tables also apply", () => {
+    // DS 8-9 Table 3, 15 ft row, dry upright SR K11.2: 16 @ 20 psi.
+    expect(lowPiledOptions("class-4", 15, { systemType: "dry", kFactor: 11.2 })[0]).toMatchObject({ table: "3", sprinklers: 16, psi: 20 });
+    expect(lowPiledOptions("class-4", 30, { systemType: "dry" })).toEqual([]);
   });
 });
 
