@@ -1,4 +1,5 @@
-import { inRackMaxIncrement, LITHIUM_ION } from "../criteria";
+import { fluesAdequate, IN_RACK_DESIGN, inRackDemand, inRackMaxIncrement, LITHIUM_ION, OPEN_FRAME, rackTypeFromDepth } from "../criteria";
+import { storageCategory } from "../storage-tables";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
 
@@ -30,6 +31,87 @@ export const hazardRules: Rule[] = [
             actual,
             recommendation: `Add in-rack levels so no tier of storage is more than ${max} ft from one${levels ? ` (about ${levels} levels for ${st.height_ft} ft of storage)` : ""}.`,
           };
+        });
+    },
+  },
+  {
+    id: "rack-flue-spaces",
+    title: "Racks qualify as open-frame (shelving and flue spaces)",
+    dataSheet: "8-9",
+    category: "Storage",
+    severity: "high",
+    run(m) {
+      return m.areas
+        .filter((a) => a.storage?.arrangement === "rack" && storageCategory(a) === "ds8-9")
+        .map((a): Result => {
+          const st = a.storage!;
+          const rackType = st.rackType ?? (st.rackDepth_ft != null ? rackTypeFromDepth(st.rackDepth_ft) : null);
+          const n = needs({ "storage.rackType": rackType, "storage.shelving": st.shelving }, a.name);
+          if (n) return n;
+          const solid = st.shelving === "solid";
+          if (solid) {
+            const n2 = needs({ "storage.solidShelfArea_ft2": st.solidShelfArea_ft2 }, a.name);
+            if (n2) return n2;
+          }
+          const n3 = needs(
+            {
+              "storage.transverseFlue_in": st.transverseFlue_in,
+              "storage.transverseFlueSpacing_ft": st.transverseFlueSpacing_ft,
+              "storage.fluesAligned": st.fluesAligned,
+              ...(rackType !== "single-row" ? { "storage.longitudinalFlue_in": st.longitudinalFlue_in } : {}),
+            },
+            a.name,
+          );
+          if (n3) return n3;
+          const clause = fluesAdequate(rackType!, { transverse_in: st.transverseFlue_in!, spacing_ft: st.transverseFlueSpacing_ft!, longitudinal_in: st.longitudinalFlue_in, aligned: st.fluesAligned!, depth_ft: st.rackDepth_ft });
+          const bigShelf = solid && st.solidShelfArea_ft2! > OPEN_FRAME.maxSolidShelf_ft2;
+          const actual = `${rackType}; ${st.transverseFlue_in} in transverse flues every ${st.transverseFlueSpacing_ft} ft${st.fluesAligned ? ", aligned" : ", misaligned"}${rackType !== "single-row" ? `; ${st.longitudinalFlue_in} in longitudinal` : ""}${solid ? `; ${st.solidShelfArea_ft2} ft² solid shelves` : ""}`;
+          const required = `Flue spaces per DS 8-9 ${rackType === "single-row" ? "2.2.3.2.2.2" : rackType === "double-row" ? "2.2.3.2.3.2" : "2.2.3.2.4.2"}; solid shelves ≤ ${OPEN_FRAME.maxSolidShelf_ft2} ft² (2.2.3.2.1.6); mesh or slatted shelves ≥ ${OPEN_FRAME.minShelfOpen_pct}% open`;
+          if (clause && !bigShelf) return { status: "pass", location: a.name, message: `Rack is open-frame (${clause}).`, required, actual };
+          const problems = [!clause && "flue spaces are too narrow or too far apart", bigShelf && `solid shelves are ${st.solidShelfArea_ft2} ft²`].filter(Boolean).join(" and ");
+          if (st.inRackSprinklers && bigShelf && clause && st.solidShelfArea_ft2! <= OPEN_FRAME.inRackSolidShelf_ft2)
+            return { status: "pass", location: a.name, message: `Solid shelves up to ${OPEN_FRAME.inRackSolidShelf_ft2} ft² are protected by in-rack sprinklers (DS 8-9 2.2.4.3.1.2); use the IRAS(E) arrangement.`, required, actual };
+          return {
+            status: "fail",
+            location: a.name,
+            message: `The rack is not open-frame: ${problems}. The ceiling-only designs in DS 8-9 Tables 7–11 assume open-frame racks.`,
+            required,
+            actual,
+            recommendation: st.inRackSprinklers
+              ? "Restore the flue spaces, or put in-rack sprinklers under every solid shelf (DS 8-9 2.3.4.6.8)."
+              : "Keep transverse flues of at least 6 in vertically aligned (3 in at uprights) and longitudinal flues of 3 in (double-row) or 6 in (multiple-row), or treat the rack as solid-shelf and add in-rack sprinklers (DS 8-9 2.2.4.3).",
+          };
+        });
+    },
+  },
+  {
+    id: "in-rack-design",
+    title: "In-rack sprinkler hydraulic design",
+    dataSheet: "8-9",
+    category: "Storage",
+    severity: "high",
+    run(m) {
+      return m.areas
+        .filter((a) => a.storage?.arrangement === "rack" && a.storage.inRackSprinklers)
+        .map((a): Result => {
+          const st = a.storage!;
+          const n = needs({ "storage.commodity": st.commodity, "storage.inRackLevels": st.inRackLevels, "storage.storageAboveTopInRack_ft": st.storageAboveTopInRack_ft }, a.name);
+          if (n) return n;
+          if (st.storageAboveTopInRack_ft! > IN_RACK_DESIGN.maxStorageAboveTop_ft)
+            return { status: "fail", location: a.name, message: `${st.storageAboveTopInRack_ft} ft of storage sits above the top in-rack level; DS 8-9 Table 12 covers at most 10 ft.`, required: "≤ 10 ft above the top in-rack level", actual: `${st.storageAboveTopInRack_ft} ft`, recommendation: "Add an in-rack level higher in the rack." };
+          const d = inRackDemand(st.commodity!, st.inRackLevels!);
+          const required = `${d.sprinklers} sprinklers${d.perLevel ? ` (${d.perLevel} on each of the 2 top levels)` : ""} at ≥ ${d.flow_gpm} gpm and ≥ ${d.minPressure_psi} psi each (DS 8-9 Table 12, 2.3.4.8.1.3)`;
+          const n2 = needs({ "storage.inRackDesignSprinklers": st.inRackDesignSprinklers, "storage.inRackFlowPerSprinkler_gpm": st.inRackFlowPerSprinkler_gpm }, a.name);
+          if (n2) return { ...n2, message: `${n2.message} Required: ${required}.` };
+          const psi = st.inRackPressure_psi ?? (st.inRackKFactor ? (st.inRackFlowPerSprinkler_gpm! / st.inRackKFactor) ** 2 : null);
+          const problems: string[] = [];
+          if (st.inRackDesignSprinklers! < d.sprinklers) problems.push(`${st.inRackDesignSprinklers} sprinklers in the design (needs ${d.sprinklers})`);
+          if (st.inRackFlowPerSprinkler_gpm! < d.flow_gpm - 1e-9) problems.push(`${st.inRackFlowPerSprinkler_gpm} gpm per sprinkler (needs ${d.flow_gpm})`);
+          if (psi !== null && psi < d.minPressure_psi - 1e-9) problems.push(`${fmt(psi, 1)} psi at the remote sprinkler (needs ${d.minPressure_psi})`);
+          if (st.inRackKFactor != null && st.inRackFlowPerSprinkler_gpm! > 30 && st.inRackKFactor < IN_RACK_DESIGN.minK_above30gpm) problems.push(`K${st.inRackKFactor} for more than 30 gpm (needs K8.0 or larger, 2.3.4.3.3)`);
+          const actual = `${st.inRackDesignSprinklers} × ${st.inRackFlowPerSprinkler_gpm} gpm${psi !== null ? ` @ ${fmt(psi, 1)} psi` : ""}`;
+          if (!problems.length) return { status: "pass", location: a.name, message: `In-rack design meets DS 8-9 Table 12 (${fmt(st.inRackDesignSprinklers! * st.inRackFlowPerSprinkler_gpm!)} gpm, balanced with the ceiling demand).`, required, actual };
+          return { status: "fail", location: a.name, message: `In-rack design: ${problems.join("; ")}.`, required, actual, recommendation: `Design the in-rack system for ${required.replace(/ \(DS.*$/, "")}.` };
         });
     },
   },

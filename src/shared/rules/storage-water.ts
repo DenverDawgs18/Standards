@@ -1,7 +1,7 @@
 import { DRY_DELIVERY_S, FIRE_PUMP, incidentalMaxArea, NONSTORAGE_DEMAND, nonstorageDesign, SLOPE, STORAGE } from "../criteria";
 import { calculateBuilding, hoseAndDuration } from "../hydraulics";
 import type { Area, BuildingModel } from "../model";
-import { describeOption, lowPiledOptions, matchingOption, maxTableCeiling, storageCategory, storageOptions, tableCommodity } from "../storage-tables";
+import { describeOption, inRackBasis, lowPiledOptions, matchingOption, maxTableCeiling, storageCategory, storageOptions, tableCommodity, tableOptions } from "../storage-tables";
 import type { Rule } from "../types";
 import { fmt, needs, type Result } from "./helpers";
 
@@ -188,18 +188,10 @@ export function checkStorageDesign(a: Area): Result {
   const system = s.systemType && s.systemType !== "wet" ? "dry" : "wet";
   const response = s.response ?? (s.sprinklerType === "esfr" ? "quick" : null);
   const label = `${tableCommodity(commodity).replace(/-/g, " ")} (${st.arrangement === "rack" ? "open-frame rack" : st.arrangement})`;
+  if (st.inRackSprinklers && st.arrangement === "rack") return checkCeilingWithInRack(a, label, system, response);
   const all = storageOptions(commodity, st.arrangement, ceiling, { systemType: s.systemType });
   if (!all.length) {
     const max = maxTableCeiling(commodity, st.arrangement, system);
-    if (st.inRackSprinklers)
-      return {
-        status: "warning",
-        location: a.name,
-        message: `No ceiling-only ${system} design is listed for ${label} under a ${ceiling} ft ceiling${max ? ` (tables go to ${max} ft)` : ""}. With in-rack sprinklers, the ceiling design comes from Table 13, which is not checked here.`,
-        required: "Combined ceiling and in-rack design per DS 8-9 2.3.4.8 / Table 13",
-        actual: "In-rack sprinklers present",
-        recommendation: "Have the combined ceiling and in-rack design checked against DS 8-9 Table 13.",
-      };
     return {
       status: "fail",
       location: a.name,
@@ -243,6 +235,42 @@ export function checkStorageDesign(a: Area): Result {
     actual,
     recommendation: `Design for ${best[0]}.`,
   };
+}
+
+/** DS 8-9 2.3.4.8.2 / Table 13: ceiling design for racks that also have in-rack sprinklers. */
+function checkCeilingWithInRack(a: Area, label: string, system: "wet" | "dry", response: "quick" | "standard" | null): Result {
+  const st = a.storage!;
+  const s = a.sprinkler!;
+  const n0 = needs({ "storage.height_ft": st.height_ft, "storage.storageAboveTopInRack_ft": st.storageAboveTopInRack_ft }, a.name);
+  if (n0) return n0;
+  const clearance = a.ceilingHeight_ft! - st.height_ft!;
+  const basis = inRackBasis(a);
+  if (!basis)
+    return {
+      status: "fail",
+      location: a.name,
+      message:
+        st.storageAboveTopInRack_ft! > 10
+          ? `There is ${fmt(st.storageAboveTopInRack_ft!, 1)} ft of storage above the top in-rack level; DS 8-9 Tables 12 and 13 cover at most 10 ft.`
+          : `The clearance from the top of storage to the ceiling is ${fmt(clearance, 1)} ft; Table 13 covers up to 20 ft (see 2.3.3.7.3).`,
+      required: "≤ 10 ft of storage above the top in-rack level and ≤ 20 ft clearance (DS 8-9 Table 13)",
+      actual: `${fmt(st.storageAboveTopInRack_ft!, 1)} ft above top level; ${fmt(clearance, 1)} ft clearance`,
+      recommendation: "Add an in-rack level near the top of the rack so no more than 10 ft of storage sits above it.",
+    };
+  const where = `DS 8-9 Table 13 → Table ${basis.table} at ${basis.ceiling_ft} ft (${fmt(basis.clearance_ft, 1)} ft clearance, ${st.storageAboveTopInRack_ft} ft above the top in-rack level)`;
+  const all = tableOptions(basis.table, basis.ceiling_ft, { systemType: s.systemType });
+  if (!all.length)
+    return { status: "fail", location: a.name, message: `Table ${basis.table} has no ${system}-system design at the ${basis.ceiling_ft} ft row for ${label} with in-rack sprinklers.`, required: where, actual: `${system} system`, recommendation: "Use a wet ceiling system." };
+  const matching = tableOptions(basis.table, basis.ceiling_ft, { ...s, response });
+  const best = (matching.length ? matching : all).slice(0, 3).map(describeOption);
+  if (!matching.length)
+    return { status: "fail", location: a.name, message: `With in-rack sprinklers, ${where} lists no design for K${s.kFactor ?? "?"} ${s.orientation ?? ""} ${response ?? ""} sprinklers.`.replace(/\s+/g, " "), required: best.join("; "), actual: `K${s.kFactor ?? "?"}`, recommendation: `Use a sprinkler with a listed design, for example ${best[0]}.` };
+  const n = needs({ kFactor: s.kFactor, "sprinkler.designSprinklerCount": s.designSprinklerCount, "sprinkler.designPressure_psi": s.designPressure_psi }, a.name);
+  if (n) return { ...n, message: `${n.message} With in-rack sprinklers the ceiling design comes from ${where}: ${best.join("; ")}.` };
+  const met = matching.find((o) => s.designSprinklerCount! >= o.sprinklers && s.designPressure_psi! >= o.psi - 1e-9);
+  const actual = `${s.designSprinklerCount} sprinklers @ ${s.designPressure_psi} psi`;
+  if (met) return { status: "pass", location: a.name, message: `Ceiling design with in-rack sprinklers meets ${describeOption(met)}, per ${where}.`, required: `≥ ${met.sprinklers} @ ${met.psi} psi`, actual };
+  return { status: "fail", location: a.name, message: `The ceiling design (${actual}) is below every option in ${where}.`, required: best.join("; "), actual, recommendation: `Design for ${best[0]}.` };
 }
 
 /** Worst-case sprinkler + hose demand over areas with a density/area design basis. */
@@ -341,7 +369,7 @@ export const waterRules: Rule[] = [
         const onFile = r.method === "calc-on-file";
         const required = onFile
           ? `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (calculation on file + ${r.hose_gpm} gpm hose)`
-          : `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (${r.sprinklers} sprinklers on ${r.branchLines} lines + ${r.hose_gpm} gpm hose); likely ${fmt(r.band!.low_psi, 1)}–${fmt(r.band!.high_psi, 1)} psi`;
+          : `${fmt(r.requiredPressure_psi, 1)} psi at ${fmt(r.totalFlow_gpm)} gpm (${r.sprinklers} sprinklers on ${r.branchLines} lines${r.inRackFlow_gpm ? ` incl. ${fmt(r.inRackFlow_gpm)} gpm in-rack` : ""} + ${r.hose_gpm} gpm hose); likely ${fmt(r.band!.low_psi, 1)}–${fmt(r.band!.high_psi, 1)} psi`;
         const actual = `${fmt(r.available_psi!, 1)} psi available at that flow`;
         const how = onFile
           ? r.estimate

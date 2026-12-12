@@ -77,11 +77,28 @@ export const Storage = z.object({
   rackType: z.enum(["single-row", "double-row", "multiple-row"]).nullable(),
   inRackLevels: num,
   inRackVerticalSpacing_ft: num.describe("Largest vertical distance between in-rack sprinkler levels (or floor to first level)"),
+  // Rack geometry and flue spaces (DS 8-9 2.2.3.2)
+  rackDepth_ft: num.default(null).describe("Rack depth back to back, between aisles of at least 4 ft (≤ 6 ft single-row, ≤ 12 ft double-row)"),
+  shelving: z.enum(["none", "open-70", "solid"]).nullable().default(null).describe("Shelves in the rack: none (open frame), mesh/grated/slatted with at least 70% open, or solid"),
+  solidShelfArea_ft2: num.default(null).describe("Largest solid shelf area bounded by flue spaces (2.2.3.2.1.9)"),
+  transverseFlue_in: num.default(null).describe("Narrowest net transverse flue width"),
+  transverseFlueSpacing_ft: num.default(null).describe("Largest horizontal distance between transverse flues"),
+  longitudinalFlue_in: num.default(null).describe("Net longitudinal flue width (double- and multiple-row racks)"),
+  fluesAligned: bool.default(null).describe("Transverse flues vertically aligned through the full storage height"),
+  // In-rack sprinkler design (DS 8-9 2.3.4.8, Tables 12 and 13)
+  inRackArrangement: z.enum(["EO", "E"]).nullable().default(null).describe("Horizontal in-rack arrangement: IRAS(EO) or IRAS(E) (IRAS(E) also with horizontal barriers or solid shelves)"),
+  storageAboveTopInRack_ft: num.default(null).describe("Storage height above the top level of in-rack sprinklers"),
+  inRackDesignSprinklers: num.default(null).describe("In-rack sprinklers in the hydraulic design"),
+  inRackFlowPerSprinkler_gpm: num.default(null).describe("Design flow at the most remote in-rack sprinkler"),
+  inRackPressure_psi: num.default(null).describe("Design pressure at the most remote in-rack sprinkler"),
+  inRackKFactor: num.default(null),
 });
 export type Storage = z.infer<typeof Storage>;
 
 export function emptyStorage(): Storage {
-  return { arrangement: null, height_ft: null, area_ft2: null, commodity: null, inRackSprinklers: null, rackType: null, inRackLevels: null, inRackVerticalSpacing_ft: null };
+  return { arrangement: null, height_ft: null, area_ft2: null, commodity: null, inRackSprinklers: null, rackType: null, inRackLevels: null, inRackVerticalSpacing_ft: null,
+    rackDepth_ft: null, shelving: null, solidShelfArea_ft2: null, transverseFlue_in: null, transverseFlueSpacing_ft: null, longitudinalFlue_in: null, fluesAligned: null,
+    inRackArrangement: null, storageAboveTopInRack_ft: null, inRackDesignSprinklers: null, inRackFlowPerSprinkler_gpm: null, inRackPressure_psi: null, inRackKFactor: null };
 }
 
 const Point = z.object({ x_ft: z.number(), y_ft: z.number() });

@@ -7,7 +7,7 @@
  * A design listed for a higher ceiling height may also be used
  * (DS 8-9 2.3.3.7.1), so every row at or above the actual ceiling counts.
  */
-import { incidentalMaxArea, lowPiledMaxHeight } from "./criteria";
+import { incidentalMaxArea, inRackCeilingBasis, lowPiledMaxHeight } from "./criteria";
 import data from "./data/ds8-9-tables.json";
 import type { Area, Sprinkler, Storage } from "./model";
 
@@ -148,13 +148,39 @@ export function storageOptions(
     .sort((a, b) => optionFlow(a) - optionFlow(b) || a.rowCeiling_ft - b.rowCeiling_ft);
 }
 
+/** Ceiling-only options from one DS 8-9 rack table (7–11) at a given ceiling-height row or above. */
+export function tableOptions(
+  table: string,
+  ceiling_ft: number,
+  sprinkler: Partial<Pick<Sprinkler, "systemType" | "kFactor" | "orientation" | "response" | "coverage">> = {},
+): StorageOption[] {
+  const t = data.tables.find((x) => x.table === table);
+  if (!t) return [];
+  return storageOptions(t.commodities[t.commodities.length - 1] as Commodity, t.arrangement === "rack" ? "rack" : "solid-pile", ceiling_ft, sprinkler).filter((o) => o.table === table);
+}
+
+/**
+ * DS 8-9 2.3.4.8.2 / Table 13: for racks with in-rack sprinklers, the table and ceiling height
+ * the ceiling sprinklers are designed from. Null when it does not apply or data is missing.
+ */
+export function inRackBasis(a: Pick<Area, "storage" | "ceilingHeight_ft">): { table: string; ceiling_ft: number; clearance_ft: number } | null {
+  const st = a.storage;
+  if (!st || st.arrangement !== "rack" || !st.inRackSprinklers || !st.commodity || st.storageAboveTopInRack_ft == null || a.ceilingHeight_ft == null || st.height_ft == null) return null;
+  const clearance = a.ceilingHeight_ft - st.height_ft;
+  // 2.3.4.8.2.2: IRAS(E) heights apply with horizontal barriers or under solid shelves.
+  const arr = st.shelving === "solid" ? "E" : st.inRackArrangement ?? "EO";
+  const b = inRackCeilingBasis(tableCommodity(st.commodity), arr, st.storageAboveTopInRack_ft, clearance);
+  return b ? { ...b, clearance_ft: clearance } : null;
+}
+
 /** The table option an area's design meets (most demanding one it satisfies is not needed: any one suffices). */
 export function matchingOption(a: Area): StorageOption | null {
   const st = a.storage;
   const s = a.sprinkler;
   if (!st?.commodity || !s || a.ceilingHeight_ft == null || s.designSprinklerCount == null || s.designPressure_psi == null) return null;
+  const basis = inRackBasis(a);
   return (
-    storageOptions(st.commodity, st.arrangement, a.ceilingHeight_ft, s).find(
+    (basis ? tableOptions(basis.table, basis.ceiling_ft, s) : storageOptions(st.commodity, st.arrangement, a.ceilingHeight_ft, s)).find(
       (o) => s.designSprinklerCount! >= o.sprinklers && s.designPressure_psi! >= o.psi - 1e-9,
     ) ?? null
   );

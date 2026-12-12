@@ -1,5 +1,5 @@
 import { matchingOption, storageCategory } from "./storage-tables";
-import { HYDRAULICS, NONSTORAGE_DEMAND, nonstorageDesign, storageHoseDuration } from "./criteria";
+import { HYDRAULICS, inRackDemand, NONSTORAGE_DEMAND, nonstorageDesign, storageHoseDuration } from "./criteria";
 import type { Area, BuildingModel } from "./model";
 
 /**
@@ -20,6 +20,8 @@ export interface HydraulicResult {
   endPressure_psi: number;
   endFlow_gpm: number;
   sprinklerFlow_gpm: number;
+  /** In-rack sprinkler flow included in the total (DS 8-9 Table 12), balanced with the ceiling demand. */
+  inRackFlow_gpm?: number;
   hose_gpm: number;
   totalFlow_gpm: number;
   /** Pressure needed at the water supply connection (base of riser) for the sprinkler flow. */
@@ -104,6 +106,19 @@ export function hoseAndDuration(a: Area): { hose_gpm: number; duration_min: numb
   return a.hazardCategory ? NONSTORAGE_DEMAND[a.hazardCategory] : null;
 }
 
+/**
+ * DS 8-9 Table 12: in-rack flow added to the ceiling demand (2.3.4.8.1.2). Uses the design on
+ * record, or the Table 12 minimum when only the commodity and number of levels are known.
+ */
+export function inRackFlow(a: Area): number {
+  const st = a.storage;
+  if (!st || st.arrangement !== "rack" || !st.inRackSprinklers) return 0;
+  const d = st.commodity && st.inRackLevels ? inRackDemand(st.commodity, st.inRackLevels) : null;
+  const n = st.inRackDesignSprinklers ?? d?.sprinklers ?? 0;
+  const q = st.inRackFlowPerSprinkler_gpm ?? d?.flow_gpm ?? 0;
+  return n * q;
+}
+
 export function calculateArea(a: Area, overrides: Partial<CalcAssumptions> = {}): HydraulicResult | null {
   const s = a.sprinkler;
   if (!a.sprinklered || !s) return null;
@@ -116,7 +131,7 @@ export function calculateArea(a: Area, overrides: Partial<CalcAssumptions> = {})
       totalFlow_gpm: round(s.calcFlow_gpm + (hoseAndDuration(a)?.hose_gpm ?? 250)),
       hose_gpm: hoseAndDuration(a)?.hose_gpm ?? 250,
       requiredPressure_psi: s.calcPressure_psi,
-      assumptions: ["from the hydraulic calculation on file"],
+      assumptions: [inRackFlow(a) ? "from the hydraulic calculation on file (it should include the in-rack sprinklers)" : "from the hydraulic calculation on file"],
       band: null,
       estimate: est ? { requiredPressure_psi: est.requiredPressure_psi, sprinklerFlow_gpm: est.sprinklerFlow_gpm } : undefined,
     };
@@ -225,6 +240,11 @@ function estimateArea(a: Area, overrides: Partial<CalcAssumptions>): HydraulicRe
   );
 
   const hose = hoseAndDuration(a)?.hose_gpm ?? 250;
+  const inRack = inRackFlow(a);
+  if (inRack) {
+    assumptions.push(`${fmtLen(inRack)} gpm of in-rack sprinklers added to the ceiling flow (DS 8-9 Table 12); the pressure shown is the ceiling system's, balanced with the in-rack demand where they connect`);
+    total += inRack;
+  }
   return {
     areaName: a.name,
     method,
@@ -234,6 +254,7 @@ function estimateArea(a: Area, overrides: Partial<CalcAssumptions>): HydraulicRe
     endPressure_psi: round(minPressure),
     endFlow_gpm: round(endFlow),
     sprinklerFlow_gpm: round(total),
+    ...(inRack ? { inRackFlow_gpm: round(inRack) } : {}),
     hose_gpm: hose,
     totalFlow_gpm: round(total + hose),
     requiredPressure_psi: round(p),

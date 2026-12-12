@@ -2,6 +2,8 @@ import { HYDRAULICS,
   EXTINGUISHER_MAX_TRAVEL_FT,
   FLOOD,
   ignitableCutoffRating,
+  inRackCeilingBasis,
+  inRackDemand,
   inRackMaxIncrement,
   LITHIUM_ION,
   MIN_HAZARD_BY_OCCUPANCY,
@@ -13,7 +15,7 @@ import { HYDRAULICS,
   type DataSheetId,
 } from "./criteria";
 import { evaluate, SEVERITY_ORDER } from "./engine";
-import { describeOption, lowPiledOptions, maxTableCeiling, optionFlow, storageCategory, storageOptions } from "./storage-tables";
+import { describeOption, lowPiledOptions, maxTableCeiling, optionFlow, storageCategory, storageOptions, tableCommodity, tableOptions } from "./storage-tables";
 import { layoutSprinklers, spacingLimits, type SprinklerLayout } from "./layout";
 import type { Area, BuildingModel, HazardCategory, Sprinkler } from "./model";
 import { fieldKind, fieldLabel, getPath, setPath, type FieldKind, type Path } from "./paths";
@@ -191,11 +193,18 @@ function designSprinklers(m: BuildingModel, i: number, opts: { systemType?: Spri
   } else if (storageHigh) {
     type = "control-mode-storage";
     const max = maxTableCeiling(commodity, a.storage!.arrangement, system === "wet" ? "wet" : "dry");
-    s.push(set("kFactor", 16.8), set("temperatureRating_F", system === "wet" ? 160 : 280));
+    s.push(set("temperatureRating_F", system === "wet" ? 160 : 280));
     changes.push(set(ap(i, "storage.inRackSprinklers"), true));
-    notes.push(
-      `DS 8-9 lists no ceiling-only design for this commodity at ${a.ceilingHeight_ft ?? "an unknown"} ft${max ? ` (the tables go to ${max} ft)` : ""}, so in-rack sprinklers are proposed (2.3.3.7.3). Design the ceiling sprinklers per Table 13 and the in-rack levels per 2.3.4.`,
-    );
+    notes.push(`DS 8-9 lists no ceiling-only design for this commodity at ${a.ceilingHeight_ft ?? "an unknown"} ft${max ? ` (the tables go to ${max} ft)` : ""}, so in-rack sprinklers are proposed (2.3.3.7.3).`);
+    const ir = proposeInRack(a, system === "wet" ? "wet" : "dry");
+    if (ir) {
+      changes.push(...ir.storage.map((c) => set(ap(i, `storage.${c.path}`), c.to)));
+      s.push(...ir.sprinkler);
+      notes.push(...ir.notes);
+    } else {
+      s.push(set("kFactor", 16.8));
+      notes.push("Design the ceiling sprinklers per Table 13 and the in-rack levels per 2.3.4 once the storage height is known.");
+    }
   } else {
     type = "standard-spray";
     const crit = nonstorageDesign(hazard, a.ceilingHeight_ft, system);
@@ -427,6 +436,35 @@ const FIXES: Record<string, (c: Ctx) => Partial | null> = {
     return {
       action: levels ? `Use ${levels} in-rack levels, ${spacing} ft apart.` : `Add in-rack levels no more than ${max} ft apart.`,
       changes: [...(levels ? [set(ap(i, "storage.inRackLevels"), levels)] : []), set(ap(i, "storage.inRackVerticalSpacing_ft"), spacing)],
+    };
+  },
+  "rack-flue-spaces": ({ i, area }) => {
+    if (!area?.storage) return null;
+    const st = area.storage;
+    const changes = [set(ap(i, "storage.transverseFlue_in"), 6), set(ap(i, "storage.transverseFlueSpacing_ft"), 4.5), set(ap(i, "storage.fluesAligned"), true)];
+    if (st.rackType && st.rackType !== "single-row") changes.push(set(ap(i, "storage.longitudinalFlue_in"), st.rackType === "double-row" ? 3 : 6));
+    if (st.shelving === "solid") changes.push(set(ap(i, "storage.shelving"), "open-70"));
+    return {
+      action: `Keep 6 in vertically aligned transverse flues every 4½ ft${st.rackType && st.rackType !== "single-row" ? ` and ${st.rackType === "double-row" ? 3 : 6} in longitudinal flues` : ""}${st.shelving === "solid" ? ", and replace solid shelves with mesh or slats at least 70% open" : ""} (DS 8-9 2.2.3.2).`,
+      changes,
+    };
+  },
+  "in-rack-design": ({ i, area }) => {
+    const st = area?.storage;
+    if (!st?.commodity || !st.inRackLevels) return null;
+    if (st.storageAboveTopInRack_ft != null && st.storageAboveTopInRack_ft > 10)
+      return { action: "Add an in-rack level so no more than 10 ft of storage sits above the top one.", changes: [set(ap(i, "storage.inRackLevels"), st.inRackLevels + 1), set(ap(i, "storage.storageAboveTopInRack_ft"), 10)] };
+    const d = inRackDemand(st.commodity, st.inRackLevels);
+    const k = Math.max(st.inRackKFactor ?? 8, d.flow_gpm > 30 ? 8 : 0);
+    const psi = Math.max(d.minPressure_psi, Math.round((d.flow_gpm / k) ** 2 * 10) / 10);
+    return {
+      action: `Design the in-rack system for ${d.sprinklers} sprinklers at ${d.flow_gpm} gpm each (${psi} psi on K${k}), DS 8-9 Table 12.`,
+      changes: [
+        set(ap(i, "storage.inRackDesignSprinklers"), d.sprinklers),
+        set(ap(i, "storage.inRackFlowPerSprinkler_gpm"), Math.max(d.flow_gpm, Math.round(k * Math.sqrt(psi) * 10) / 10)),
+        set(ap(i, "storage.inRackPressure_psi"), psi),
+        set(ap(i, "storage.inRackKFactor"), k),
+      ],
     };
   },
   "draft-curtains": ({ m }) =>
@@ -707,3 +745,43 @@ function dedupe(steps: Step[]): Step[] {
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
+
+/**
+ * DS 8-9 2.3.4: a complete in-rack proposal: levels at the Fig. 15 increment with no more than
+ * 10 ft of storage above the top level, the Table 12 in-rack design and the Table 13 ceiling design.
+ */
+function proposeInRack(a: Area, system: "wet" | "dry") {
+  const st = a.storage;
+  if (!st?.commodity || st.height_ft == null || a.ceilingHeight_ft == null) return null;
+  const h = st.height_ft;
+  const inc = inRackMaxIncrement(st.commodity);
+  const levels = h <= 10 ? 1 : Math.max(1, Math.ceil((h - 10) / inc - 1e-9));
+  const spacing = Math.round((h <= 10 ? h / 2 : (h - 10) / levels) * 10) / 10;
+  const above = Math.round((h - levels * spacing) * 10) / 10;
+  const arrangement = st.shelving === "solid" ? "E" : "EO";
+  const basis = inRackCeilingBasis(tableCommodity(st.commodity), arrangement, above, a.ceilingHeight_ft - h);
+  if (!basis) return null;
+  const ceiling = tableOptions(basis.table, basis.ceiling_ft, { systemType: system })[0];
+  const d = inRackDemand(st.commodity, levels);
+  const k = d.flow_gpm > 30 ? 8 : 5.6;
+  const psi = Math.max(d.minPressure_psi, Math.round((d.flow_gpm / k) ** 2 * 10) / 10);
+  const storage: { path: string; to: unknown }[] = [
+    { path: "inRackLevels", to: levels },
+    { path: "inRackVerticalSpacing_ft", to: spacing },
+    { path: "storageAboveTopInRack_ft", to: above },
+    { path: "inRackArrangement", to: arrangement },
+    { path: "inRackDesignSprinklers", to: d.sprinklers },
+    { path: "inRackFlowPerSprinkler_gpm", to: d.flow_gpm },
+    { path: "inRackPressure_psi", to: psi },
+    { path: "inRackKFactor", to: k },
+  ];
+  const sprinkler = ceiling
+    ? [set("kFactor", ceiling.k), set("orientation", ceiling.orientation), set("response", ceiling.response), set("coverage", ceiling.extendedCoverage ? "extended" : "standard"), set("designSprinklerCount", ceiling.sprinklers), set("designPressure_psi", ceiling.psi)]
+    : [set("kFactor", 16.8)];
+  const notes = [
+    `In-rack: ${levels} level${levels > 1 ? "s" : ""} ${spacing} ft apart (Fig. 15 allows ${inc} ft), leaving ${above} ft of storage above the top level; IRAS(${arrangement}) arrangement; quick-response 160°F in-rack sprinklers, K${k}.`,
+    `In-rack design (Table 12): ${d.sprinklers} sprinklers${d.perLevel ? ` (${d.perLevel} on each of the top 2 levels)` : ""} at ${d.flow_gpm} gpm and at least ${psi} psi, balanced with the ceiling demand.`,
+    ceiling ? `Ceiling design (Table 13 → Table ${basis.table} at ${basis.ceiling_ft} ft): ${describeOption(ceiling)}.` : `Table 13 points to Table ${basis.table} at ${basis.ceiling_ft} ft, which lists no ${system} design; use a wet system.`,
+  ];
+  return { storage, sprinkler, notes };
+}

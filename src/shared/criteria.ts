@@ -180,7 +180,7 @@ export const SOURCES = {
     edition: "March 2010, interim revision July 2025",
     confirmed: true,
     checked: "2026-12-12",
-    note: "Ceiling-level designs (Tables 2–11, 14a/14b; all 802 cells re-extracted from the July 2025 issue and unchanged), spacing (Table 1), 3 ft deflector clearance (2.2.6), hose demand and duration (Table 14) and in-rack vertical increments (Fig. 15) checked against this edition.",
+    note: "Ceiling-level designs (Tables 2–11, 14a/14b; all 802 cells re-extracted from the July 2025 issue and unchanged), spacing (Table 1), 3 ft deflector clearance (2.2.6), hose demand and duration (Table 14), in-rack vertical increments (Fig. 15), in-rack design (Table 12, 7 psi, K8.0 above 30 gpm), ceiling design with in-rack sprinklers (Table 13, checked against the page image) and open-frame flue spaces (2.2.3.2) checked against this edition.",
   },
 } satisfies Record<string, CriteriaSource>;
 
@@ -526,6 +526,94 @@ const IN_RACK_INCREMENT_FT: Record<string, number> = {
 };
 export function inRackMaxIncrement(commodity: string | null | undefined): number {
   return (commodity && IN_RACK_INCREMENT_FT[commodity]) || IN_RACK.maxVerticalSpacing_ft;
+}
+
+/** DS 8-9 2.2.3.2.1.1–2.2.3.2.1.3: rack type from depth (with aisles of at least 4 ft). */
+export function rackTypeFromDepth(depth_ft: number): "single-row" | "double-row" | "multiple-row" {
+  return depth_ft <= 6 ? "single-row" : depth_ft <= 12 ? "double-row" : "multiple-row";
+}
+
+/**
+ * DS 8-9 2.2.3.2.2.2 / 2.2.3.2.3.2 / 2.2.3.2.4.2: whether the flue spaces are adequate
+ * for the rack to be treated as open-frame. Returns the clause met, or null.
+ */
+export function fluesAdequate(
+  rackType: "single-row" | "double-row" | "multiple-row",
+  f: { transverse_in: number; spacing_ft: number; longitudinal_in: number | null; aligned: boolean; depth_ft: number | null },
+): string | null {
+  const t = f.transverse_in;
+  const s = f.spacing_ft;
+  const l = f.longitudinal_in ?? 0;
+  if (rackType === "single-row") {
+    if (f.aligned && t >= 3 && s <= 4.5) return "2.2.3.2.2.2 A: 3 in flues every 4½ ft";
+    if (f.aligned && t >= 6 && s <= 9) return "2.2.3.2.2.2 B: 6 in flues every 9 ft";
+    if (!f.aligned && t >= 6 && s <= 4.5) return "2.2.3.2.2.2 C: 6 in aligned flues every 4½ ft";
+    return null;
+  }
+  if (rackType === "double-row") {
+    if (f.aligned && l >= 3 && t >= 3 && s <= 4.5) return "2.2.3.2.3.2 A: 3 in flues every 4½ ft";
+    if (f.aligned && l >= 3 && t >= 6 && s <= 9) return "2.2.3.2.3.2 B: 6 in flues every 9 ft";
+    if (f.aligned && l < 3 && t >= 6 && s <= 5) return "2.2.3.2.3.2 C: 6 in flues every 5 ft";
+    if (!f.aligned && l >= 3 && t >= 6 && s <= 4.5) return "2.2.3.2.3.2 D: 6 in aligned flues every 4½ ft";
+    return null;
+  }
+  if (f.aligned && l >= 6 && t >= 6 && s <= 5) return "2.2.3.2.4.2 A: 6 in flues every 5 ft both ways";
+  if (f.depth_ft !== null && f.depth_ft <= 20 && t >= 6 && s <= 5) return "2.2.3.2.4.2 B: ≤ 20 ft deep, 6 in transverse flues every 5 ft";
+  return null;
+}
+
+/** DS 8-9 2.2.3.2.1.4–2.2.3.2.1.6: shelving that still counts as open-frame. */
+export const OPEN_FRAME = { minShelfOpen_pct: 70, maxSolidShelf_ft2: 20, inRackSolidShelf_ft2: 64 } as const;
+
+type IrasGroup = "class-1-3" | "class-4-cartoned" | "uncartoned";
+function irasGroup(c: string): IrasGroup {
+  if (c === "class-1-2" || c === "class-3" || c === "class-1-3") return "class-1-3";
+  if (c.startsWith("uncartoned")) return "uncartoned";
+  return "class-4-cartoned";
+}
+
+/**
+ * DS 8-9 Table 12: in-rack design for storage up to 10 ft above the top in-rack level.
+ * Minimum 7 psi at the remote in-rack sprinkler (2.3.4.8.1.3); K8.0 or larger above 30 gpm (2.3.4.3.3).
+ */
+export function inRackDemand(commodity: string, levels: number): { sprinklers: number; perLevel: number | null; flow_gpm: number; minPressure_psi: number } {
+  const low = irasGroup(commodity) === "class-1-3";
+  const multi = levels >= 2;
+  return {
+    sprinklers: low ? (multi ? 10 : 6) : multi ? 14 : 8,
+    perLevel: multi ? (low ? 5 : 7) : null,
+    flow_gpm: low ? 22 : 30,
+    minPressure_psi: 7,
+  };
+}
+export const IN_RACK_DESIGN = { maxStorageAboveTop_ft: 10, minK_above30gpm: 8, temperature_F: 160, response: "quick" } as const;
+
+/** DS 8-9 Table 13 rows: [max clearance top of storage to ceiling, protection table, ceiling height to use]. */
+const TABLE13: Record<IrasGroup, Record<"EO" | "E", Record<5 | 10, [number, string, number][]>>> = {
+  "class-1-3": {
+    EO: { 5: [[5, "7", 10], [20, "7", 20]], 10: [[20, "7", 20]] },
+    E: { 5: [[10, "7", 10], [20, "7", 20]], 10: [[20, "7", 20]] },
+  },
+  "class-4-cartoned": {
+    EO: { 5: [[5, "8", 10], [20, "8", 15]], 10: [[15, "8", 15], [20, "8", 20]] },
+    E: { 5: [[10, "8", 10], [20, "8", 15]], 10: [[20, "8", 15]] },
+  },
+  uncartoned: {
+    EO: { 5: [[5, "8", 10], [20, "8", 15]], 10: [[5, "8", 15], [15, "10", 15], [20, "10", 20]] },
+    E: { 5: [[5, "8", 10], [20, "8", 15]], 10: [[5, "8", 15], [10, "8", 20], [15, "10", 15], [20, "10", 20]] },
+  },
+};
+
+/**
+ * DS 8-9 Table 13: the protection table and ceiling height to use for the ceiling sprinklers
+ * when racks have in-rack sprinklers. Null when storage above the top level exceeds 10 ft or
+ * the clearance exceeds 20 ft (then see 2.3.3.7.3).
+ */
+export function inRackCeilingBasis(commodity: string, arrangement: "EO" | "E", storageAboveTop_ft: number, clearance_ft: number): { table: string; ceiling_ft: number } | null {
+  if (storageAboveTop_ft > 10 + 1e-9 || clearance_ft > 20 + 1e-9) return null;
+  const rows = TABLE13[irasGroup(commodity)][arrangement][storageAboveTop_ft <= 5 + 1e-9 ? 5 : 10];
+  const r = rows.find(([c]) => clearance_ft <= c + 1e-9);
+  return r ? { table: r[1], ceiling_ft: r[2] } : null;
 }
 
 /** DS 8-9 (interim revision July 2025) Table 14: hose demand and duration by number of sprinklers in the ceiling design. */
