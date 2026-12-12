@@ -173,7 +173,14 @@ export const SOURCES = {
     checked: "2026-12-12",
     note: "Table 2.2.1.1.B cutoff ratings by container type, size, flash point and water miscibility checked.",
   },
-  "8-1": { dataSheet: "8-1", title: "Commodity Classification (incl. lithium-ion batteries in storage)", edition: "not confirmed", confirmed: false },
+  "8-1": {
+    dataSheet: "8-1",
+    title: "Commodity Classification",
+    edition: "April 2014, interim revision October 2025",
+    confirmed: true,
+    checked: "2026-12-12",
+    note: "Three-step classification (2.2.1–2.2.9, Fig. 2.2.7, Table 2.2.8.3) and all 210 examples of Table 2.3 encoded in the Commodity tab. Lithium-ion batteries are referred to DS 7-112, which was not in the uploaded set.",
+  },
   "8-9": {
     dataSheet: "8-9",
     title: "Storage of Class 1, 2, 3, 4 and Plastic Commodities",

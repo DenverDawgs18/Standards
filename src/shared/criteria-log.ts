@@ -26,6 +26,7 @@ export const CRITERIA_LOG: CriteriaChange[] = [
       "DS 1-54: flat-roof snow load with the 20 psf minimum. DS 1-40: 500-year flood elevation plus freeboard.",
       "DS 1-34: very-severe hail zones need VSH roof covers. DS 2-0: automatic roof vents need 360°F thermal elements.",
       "DS 5-32 (January 2026): very early warning smoke detection.",
+      "DS 8-1 commodity classifier: the three-step method and the Table 2.3 examples.",
       "DS 8-9 in-rack sprinklers: Table 12 in-rack design, Table 13 ceiling design with in-rack sprinklers, open-frame flue spaces (2.2.3.2), and the in-rack flow added to the water demand.",
       "Editions recorded for every data sheet in the uploaded set; DS 1-23, 2-81 and 3-7 were not in it and remain unconfirmed.",
     ],

@@ -3,13 +3,14 @@ import { listProjects, openShared } from "./projects";
 import { STANDALONE } from "./env";
 import { evaluate } from "../shared/engine";
 import type { BuildingModel } from "../shared/model";
+import { Classifier } from "./components/Classifier";
 import { Dashboard } from "./components/Dashboard";
 import { FixPlan } from "./components/FixPlan";
 import { Guide } from "./components/Guide";
 import { ImportPanel } from "./components/ImportPanel";
 import { ModelEditor } from "./components/ModelEditor";
 
-type View = "import" | "dashboard" | "fix" | "model" | "guide";
+type View = "import" | "dashboard" | "fix" | "model" | "commodity" | "guide";
 
 export interface LoadedModel {
   model: BuildingModel;
@@ -82,6 +83,9 @@ export function App() {
           <Tab id="model" view={view} setView={setView} disabled={!loaded}>
             Model
           </Tab>
+          <Tab id="commodity" view={view} setView={setView}>
+            Commodity
+          </Tab>
           <Tab id="guide" view={view} setView={setView}>
             Guide
           </Tab>
@@ -108,6 +112,12 @@ export function App() {
               setLoaded({ ...loaded, model, notes: [...loaded.notes.filter((n) => !n.startsWith("Fix plan:")), "Fix plan: proposed changes applied."] });
               setView("dashboard");
             }}
+          />
+        )}
+        {view === "commodity" && (
+          <Classifier
+            model={loaded?.model ?? null}
+            onApply={(model) => loaded && setLoaded({ ...loaded, model })}
           />
         )}
         {view === "guide" && <Guide />}
