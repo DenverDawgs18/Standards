@@ -3,7 +3,9 @@ import { listProjects, openShared } from "./projects";
 import { STANDALONE } from "./env";
 import { evaluate } from "../shared/engine";
 import type { BuildingModel } from "../shared/model";
+import { AccountMenu } from "./components/AccountMenu";
 import { Classifier } from "./components/Classifier";
+import { me, type User } from "./account";
 import { Dashboard } from "./components/Dashboard";
 import { FixPlan } from "./components/FixPlan";
 import { Guide } from "./components/Guide";
@@ -46,6 +48,10 @@ export function App() {
     setVersion((v) => v + 1);
   };
   const [adding, setAdding] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  useEffect(() => {
+    if (!STANDALONE) me().then(setUser);
+  }, []);
   const [view, setView] = useState<View>("import");
   const report = useMemo(() => (loaded ? evaluate(loaded.model) : null), [loaded]);
 
@@ -109,6 +115,7 @@ export function App() {
             Guide
           </Tab>
         </nav>
+        {!STANDALONE && <AccountMenu user={user} onChange={setUser} />}
       </header>
 
       <main>
@@ -131,6 +138,7 @@ export function App() {
           <ImportPanel
             key={adding ? "add" : "new"}
             current={loaded}
+            user={user}
             addDefault={adding}
             onLoaded={(l) => {
               setAdding(false);
@@ -139,7 +147,7 @@ export function App() {
           />
         )}
         {view === "dashboard" && report && loaded && (
-          <Dashboard report={report} loaded={loaded} onEditModel={() => setView("model")} onFixPlan={() => setView("fix")} />
+          <Dashboard report={report} loaded={loaded} user={user} onEditModel={() => setView("model")} onFixPlan={() => setView("fix")} />
         )}
         {loaded && (
           // Stays mounted while other tabs are open so progress is kept; a new model starts a new plan.

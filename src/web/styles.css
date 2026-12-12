@@ -374,3 +374,32 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .site-building { display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; min-width: 170px; }
 .site-building.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--surface); }
 .add-to-site { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+.topbar { position: relative; }
+.account { display: flex; align-items: center; gap: 8px; position: relative; }
+.account-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.15); }
+.account-pop p { margin: 0; }
+.finding-tags .chip { font-size: 12px; }
+.chip.task-done { opacity: 0.7; text-decoration: line-through; }
+.chip.task-in-progress { border-color: var(--accent); }
+.collab { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 10px; }
+.collab-task { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.collab-task .field input, .collab-task .field select { min-width: 140px; }
+.comments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.comments li { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; }
+.comments li p { margin: 0 0 4px; white-space: pre-wrap; }
+.comments li.resolved { opacity: 0.6; }
+.collab-comment { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.collab-comment textarea, .collab-comment input { font: inherit; font-size: 14px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+.collab-comment textarea { flex: 1 1 260px; min-width: 0; resize: vertical; }
+.collab-comment input { flex: 0 1 160px; min-width: 0; }
+.access { margin-top: 8px; }
+.access-body { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.access-body p { margin: 0; }
+.access .members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.access .members li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.access select, .access .input { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+/* Assignment / comment chips sit with the data sheet tag in the last column. */
+.finding-tags { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .finding summary .finding-tags { grid-column: 1 / -1; justify-content: flex-start; }
+}

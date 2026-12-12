@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SOURCES, sourceStatus } from "../../shared/criteria";
 import { CRITERIA_VERSION } from "../../shared/criteria-log";
 import { editionNote } from "./Sources";
@@ -7,7 +7,8 @@ import type { Category, Finding, Report, Severity, Status } from "../../shared/t
 import type { LoadedModel } from "../App";
 import { STANDALONE, copyText } from "../env";
 import { PlanView } from "./PlanView";
-import { saveVersion, sharedLinks, syncProject } from "../projects";
+import { addComment, deleteComment, findingKey, getCollab, resolveComment, saveVersion, setTask, sharedLinks, syncProject, type ServerProject, type Task } from "../projects";
+import type { User } from "../account";
 import { findingsBcf } from "../../shared/exporters/bcf";
 import { findingsCsv, findingsTsv, findingsXlsx } from "../../shared/exporters/findings";
 
@@ -25,7 +26,21 @@ const VERDICT = {
   compliant: { title: "Meets all checked FM data sheet criteria", cls: "v-pass", icon: "✓" },
 } as const;
 
-export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: Report; loaded: LoadedModel; onEditModel: () => void; onFixPlan: () => void }) {
+export function Dashboard({ report, loaded, user = null, onEditModel, onFixPlan }: { report: Report; loaded: LoadedModel; user?: User | null; onEditModel: () => void; onFixPlan: () => void }) {
+  // Comments and assignments, when this building is a shared project.
+  const project = loaded.model.name;
+  const shared = !STANDALONE && !!sharedLinks()[project];
+  const [collab, setCollab] = useState<ServerProject | null>(null);
+  const [collabError, setCollabError] = useState<string | null>(null);
+  useEffect(() => {
+    setCollab(null);
+    if (!shared) return;
+    getCollab(project).then(
+      (p) => (setCollab(p), setCollabError(null)),
+      (e: Error) => setCollabError(e.message),
+    );
+  }, [project, shared, user]);
+  const tracking = collab ? { tasks: collab.tasks, comments: collab.comments } : undefined;
   const [statusFilter, setStatusFilter] = useState<Status | "all" | "open">("open");
   const [categoryFilter, setCategoryFilter] = useState<Category | "all">("all");
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
@@ -101,16 +116,16 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
           <button
             className="btn"
             title="Copies the findings as a table you can paste into Excel or Google Sheets"
-            onClick={async () => setCopied((await copyText(findingsTsv(report))) ? "Findings copied — paste into a spreadsheet" : "Copy blocked by the browser")}
+            onClick={async () => setCopied((await copyText(findingsTsv(report, { tracking }))) ? "Findings copied — paste into a spreadsheet" : "Copy blocked by the browser")}
           >
             Copy findings table
           </button>
           {!STANDALONE && (
             <>
-              <button className="btn" onClick={() => download(findingsXlsx(report), "xlsx", report)} title="Findings with owner, due date and status columns for tracking fixes">
+              <button className="btn" onClick={() => download(findingsXlsx(report, { tracking }), "xlsx", report)} title="Findings with owner, due date and status columns for tracking fixes">
                 Findings (Excel)
               </button>
-              <button className="btn" onClick={() => download(findingsCsv(report), "csv", report)}>
+              <button className="btn" onClick={() => download(findingsCsv(report, { tracking }), "csv", report)}>
                 Findings (CSV)
               </button>
               <button
@@ -258,12 +273,13 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
             {filtered.length} of {report.findings.length}
           </span>
         </div>
+        {collabError && <p className="muted small">Comments unavailable: {collabError}</p>}
         {filtered.length === 0 ? (
           <p className="empty muted">Nothing matches these filters.</p>
         ) : (
           <ul className="findings">
             {filtered.map((f, i) => (
-              <FindingRow key={`${f.ruleId}-${f.location ?? ""}-${i}`} f={f} />
+              <FindingRow key={`${f.ruleId}-${f.location ?? ""}-${i}`} f={f} collab={collab} project={project} onCollab={setCollab} />
             ))}
           </ul>
         )}
@@ -281,8 +297,11 @@ export function Dashboard({ report, loaded, onEditModel, onFixPlan }: { report: 
   );
 }
 
-function FindingRow({ f }: { f: Finding }) {
+function FindingRow({ f, collab, project, onCollab }: { f: Finding; collab: ServerProject | null; project: string; onCollab: (p: ServerProject) => void }) {
   const src = SOURCES[f.dataSheet];
+  const fk = findingKey(f);
+  const task = collab?.tasks[fk];
+  const nComments = collab?.comments.filter((c) => c.findingKey === fk && !c.resolved).length ?? 0;
   return (
     <li className={`finding ${STATUS_META[f.status].cls}`}>
       <details>
@@ -294,7 +313,19 @@ function FindingRow({ f }: { f: Finding }) {
             {f.location && <span className="muted"> · {f.location}</span>}
             <span className="finding-msg">{f.message}</span>
           </span>
-          <span className="ds">DS {f.dataSheet}</span>
+          <span className="finding-tags">
+            {task && (
+              <span className={`chip task-${task.status}`} title={`${TASK_STATUS[task.status]}${task.due ? `, due ${task.due}` : ""}`}>
+                {task.assignee || "Unassigned"} · {TASK_STATUS[task.status]}
+              </span>
+            )}
+            {nComments > 0 && (
+              <span className="chip" title="Open comments">
+                💬 {nComments}
+              </span>
+            )}
+            <span className="ds">DS {f.dataSheet}</span>
+          </span>
         </summary>
         <div className="finding-body">
           {(f.required || f.actual) && (
@@ -332,9 +363,136 @@ function FindingRow({ f }: { f: Finding }) {
             Source: FM Data Sheet {src.dataSheet}, <em>{src.title}</em>
             {editionNote(f.dataSheet) ? ` (${editionNote(f.dataSheet)})` : ""} — {f.category}.
           </p>
+          {collab && <FindingCollab fk={fk} collab={collab} project={project} onCollab={onCollab} />}
         </div>
       </details>
     </li>
+  );
+}
+
+const TASK_STATUS = { open: "Open", "in-progress": "In progress", done: "Done" } as const;
+const AUTHOR_KEY = "fm-standards-checker.author";
+
+/** Assignment and comment thread for one finding of a shared project. */
+function FindingCollab({ fk, collab, project, onCollab }: { fk: string; collab: ServerProject; project: string; onCollab: (p: ServerProject) => void }) {
+  const task = collab.tasks[fk];
+  const comments = collab.comments.filter((c) => c.findingKey === fk);
+  const canEdit = collab.role !== "viewer";
+  const canComment = canEdit || collab.member;
+  const anonymous = !collab.member && collab.role !== "owner";
+  const [assignee, setAssignee] = useState(task?.assignee ?? "");
+  const [due, setDue] = useState(task?.due ?? "");
+  const [status, setStatus] = useState<Task["status"]>(task?.status ?? "open");
+  const [text, setText] = useState("");
+  const [author, setAuthor] = useState(() => {
+    try {
+      return localStorage.getItem(AUTHOR_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [err, setErr] = useState<string | null>(null);
+  const act = async (f: () => Promise<ServerProject>) => {
+    setErr(null);
+    try {
+      onCollab(await f());
+      return true;
+    } catch (e) {
+      setErr((e as Error).message);
+      return false;
+    }
+  };
+  return (
+    <div className="collab">
+      {canEdit ? (
+        <form
+          className="collab-task"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => setTask(project, fk, { assignee: assignee.trim(), due: due || null, status }));
+          }}
+        >
+          <label className="field">
+            Assigned to
+            <input value={assignee} maxLength={100} placeholder="Name or team" onChange={(e) => setAssignee(e.target.value)} />
+          </label>
+          <label className="field">
+            Due
+            <input type="date" value={due ?? ""} onChange={(e) => setDue(e.target.value)} />
+          </label>
+          <label className="field">
+            Status
+            <select value={status} onChange={(e) => setStatus(e.target.value as Task["status"])}>
+              <option value="open">Open</option>
+              <option value="in-progress">In progress</option>
+              <option value="done">Done</option>
+            </select>
+          </label>
+          <button className="btn small" type="submit">
+            Save assignment
+          </button>
+          {task && (
+            <span className="muted small">
+              Last set by {task.by}, {new Date(task.at).toLocaleDateString()}
+            </span>
+          )}
+        </form>
+      ) : (
+        task && (
+          <p className="small">
+            Assigned to <strong>{task.assignee || "nobody"}</strong> · {TASK_STATUS[task.status]}
+            {task.due ? ` · due ${task.due}` : ""}
+          </p>
+        )
+      )}
+      <ul className="comments">
+        {comments.map((c) => (
+          <li key={c.id} className={c.resolved ? "resolved" : ""}>
+            <p className="small">
+              <strong>{c.author}</strong> <span className="muted">{new Date(c.at).toLocaleString()}</span>
+              {c.resolved && <span className="muted"> · resolved</span>}
+            </p>
+            <p>{c.text}</p>
+            {canComment && (
+              <span className="row">
+                <button className="btn small ghost" onClick={() => act(() => resolveComment(project, c.id, !c.resolved))}>
+                  {c.resolved ? "Reopen" : "Resolve"}
+                </button>
+                {collab.role === "owner" && (
+                  <button className="btn small ghost" onClick={() => act(() => deleteComment(project, c.id))}>
+                    Delete
+                  </button>
+                )}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {canComment ? (
+        <form
+          className="collab-comment"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!text.trim()) return;
+            try {
+              if (anonymous) localStorage.setItem(AUTHOR_KEY, author);
+            } catch {
+              /* not remembered */
+            }
+            if (await act(() => addComment(project, fk, text.trim(), anonymous ? author.trim() || undefined : undefined))) setText("");
+          }}
+        >
+          {anonymous && <input aria-label="Your name" placeholder="Your name" value={author} maxLength={60} onChange={(e) => setAuthor(e.target.value)} />}
+          <textarea aria-label="Comment" placeholder="Add a comment for the team…" value={text} maxLength={4000} rows={2} onChange={(e) => setText(e.target.value)} />
+          <button className="btn small" type="submit" disabled={!text.trim()}>
+            Comment
+          </button>
+        </form>
+      ) : (
+        <p className="muted small">Sign in as a member, or open the edit link, to comment.</p>
+      )}
+      {err && <p className="error small">{err}</p>}
+    </div>
   );
 }
 

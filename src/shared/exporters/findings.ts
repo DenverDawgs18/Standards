@@ -35,7 +35,15 @@ function edition(id: DataSheetId): string {
 }
 
 /** One row per finding, failures first, in the column order above. */
-export function findingRows(report: Report, opts: { includePasses?: boolean } = {}): string[][] {
+/** Assignments and comments from a shared project, keyed by "ruleId|location". */
+export interface Tracking {
+  tasks?: Record<string, { assignee: string; due?: string | null; status: "open" | "in-progress" | "done" }>;
+  comments?: { findingKey: string; author: string; text: string; resolved?: boolean }[];
+}
+export type RowOptions = { includePasses?: boolean; tracking?: Tracking };
+const TASK_LABEL = { open: "Open", "in-progress": "In progress", done: "Done" } as const;
+
+export function findingRows(report: Report, opts: RowOptions = {}): string[][] {
   const order = { fail: 0, warning: 1, unknown: 2, pass: 3 } as const;
   const sev = { critical: 0, high: 1, medium: 2, low: 3 } as const;
   return report.findings
@@ -56,21 +64,28 @@ export function findingRows(report: Report, opts: { includePasses?: boolean } = 
       f.message,
       f.recommendation ?? "",
       (f.missing ?? []).join("; "),
-      ...Array<string>(TRACKING_COLUMNS).fill(""),
+      ...tracking(`${f.ruleId}|${f.location ?? ""}`, opts.tracking),
     ]);
+}
+
+/** Owner, due date, tracking status and notes (open comments) for a finding. */
+function tracking(key: string, t: Tracking | undefined): string[] {
+  const task = t?.tasks?.[key];
+  const notes = (t?.comments ?? []).filter((c) => c.findingKey === key && !c.resolved).map((c) => `${c.author}: ${c.text}`);
+  return [task?.assignee ?? "", task?.due ?? "", task ? TASK_LABEL[task.status] : "", notes.join(" | ")];
 }
 
 function delimited(rows: string[][], sep: string, quote: (v: string) => string): string {
   return rows.map((r) => r.map(quote).join(sep)).join("\r\n") + "\r\n";
 }
 
-export function findingsCsv(report: Report, opts?: { includePasses?: boolean }): string {
+export function findingsCsv(report: Report, opts?: RowOptions): string {
   const q = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   return "﻿" + delimited([[...FINDING_COLUMNS], ...findingRows(report, opts)], ",", q);
 }
 
 /** Tab-separated, for the clipboard: pastes straight into Excel or Google Sheets. */
-export function findingsTsv(report: Report, opts?: { includePasses?: boolean }): string {
+export function findingsTsv(report: Report, opts?: RowOptions): string {
   const clean = (v: string) => v.replace(/[\t\r\n]+/g, " ");
   return delimited([[...FINDING_COLUMNS], ...findingRows(report, opts)], "\t", clean);
 }
@@ -145,7 +160,7 @@ const STYLES =
 
 const WIDTHS = [7, 10, 14, 34, 22, 11, 10, 20, 34, 34, 60, 60, 30, 16, 12, 16, 30];
 
-export function findingsXlsx(report: Report, opts?: { includePasses?: boolean }): Uint8Array {
+export function findingsXlsx(report: Report, opts?: RowOptions): Uint8Array {
   const rows = [[...FINDING_COLUMNS], ...findingRows(report, opts)];
   const statusCol = FINDING_COLUMNS.indexOf("Status");
   const firstTracking = FINDING_COLUMNS.length - TRACKING_COLUMNS;

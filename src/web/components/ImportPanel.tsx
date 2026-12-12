@@ -3,6 +3,7 @@ import { parseIfc } from "../../shared/importers/ifc";
 import { normalizeModel } from "../../shared/model";
 import { normalizeSite, splitModel, uniqueNames } from "../../shared/site";
 import type { LoadedModel, SiteMember } from "../App";
+import type { User } from "../account";
 import { Projects } from "./Projects";
 import { COMMON_SCALES, planFromVectors, type PdfVectors } from "../../shared/importers/pdf-plan";
 import { readPdfVectors } from "../../shared/importers/pdf-read";
@@ -20,7 +21,7 @@ const SAMPLES = [
 
 type PendingPdf = { name: string; vectors: PdfVectors & { pages: number; pageNumber: number }; scale: number };
 
-export function ImportPanel({ onLoaded: deliver, current, addDefault = false }: { onLoaded: (l: LoadedModel) => void; current?: LoadedModel | null; addDefault?: boolean }) {
+export function ImportPanel({ onLoaded: deliver, current, user = null, addDefault = false }: { onLoaded: (l: LoadedModel) => void; current?: LoadedModel | null; user?: User | null; addDefault?: boolean }) {
   const [addToSite, setAddToSite] = useState(addDefault);
   // With "add as another building", the new building(s) join the loaded model as one site.
   const onLoaded = (l: LoadedModel) => {
@@ -236,7 +237,7 @@ export function ImportPanel({ onLoaded: deliver, current, addDefault = false }: 
         </button>
       </div>
 
-      <Projects onLoaded={onLoaded} />
+      <Projects onLoaded={onLoaded} user={user} />
     </section>
   );
 }

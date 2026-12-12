@@ -69,7 +69,10 @@ export interface SharedLink {
   id: string;
   /** Present when this browser may add and delete versions. */
   editKey?: string;
+  /** The role this browser last had (edit key and/or signed-in account). */
+  role?: Role;
 }
+export type Role = "owner" | "editor" | "viewer";
 type SharedMap = Record<string, SharedLink>;
 const SHARED_KEY = "fm-standards-checker.shared";
 
@@ -91,22 +94,49 @@ function setSharedLink(project: string, link: SharedLink | null) {
   }
 }
 
+/** Links saved before roles were recorded: an edit key meant full control. */
+export const roleOf = (l: SharedLink): Role => l.role ?? (l.editKey ? "owner" : "viewer");
+
 export function shareUrl(link: SharedLink, edit: boolean): string {
   const base = `${location.origin}${location.pathname}?shared=${link.id}`;
   // The key goes after # so it is never sent to the server in request logs.
   return edit && link.editKey ? `${base}#edit=${link.editKey}` : base;
 }
 
-interface ServerProject {
+export interface Comment {
+  id: string;
+  findingKey: string;
+  text: string;
+  author: string;
+  account?: string;
+  at: string;
+  resolved?: boolean;
+}
+export interface Task {
+  assignee: string;
+  due?: string | null;
+  status: "open" | "in-progress" | "done";
+  by: string;
+  at: string;
+}
+export interface ServerProject {
   id: string;
   name: string;
   updated: string;
   versions: Version[];
   editKey?: string;
+  role: Role;
+  member: boolean;
+  owner: string | null;
+  linkAccess: "link" | "members";
+  members?: { username: string; role: "viewer" | "editor" }[];
+  comments: Comment[];
+  tasks: Record<string, Task>;
 }
 
-async function api<T>(url: string, init: RequestInit & { key?: string } = {}): Promise<T> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
+export async function api<T>(url: string, init: RequestInit & { key?: string } = {}): Promise<T> {
+  // X-Requested-With marks the request as the app's own (the server refuses changes without it).
+  const headers: Record<string, string> = { "content-type": "application/json", "x-requested-with": "fm-checker" };
   if (init.key) headers["x-edit-key"] = init.key;
   let res: Response;
   try {
@@ -132,7 +162,7 @@ export async function shareProject(name: string): Promise<SharedLink> {
   const p = listProjects().find((x) => x.name === name);
   if (!p) throw new Error("That project isn't saved in this browser.");
   const r = await api<ServerProject>("/api/shared", { method: "POST", body: JSON.stringify({ name, versions: p.versions }) });
-  const link = { id: r.id, editKey: r.editKey };
+  const link = { id: r.id, editKey: r.editKey, role: r.role };
   setSharedLink(name, link);
   return link;
 }
@@ -142,37 +172,69 @@ export async function syncProject(name: string): Promise<string | null> {
   const link = sharedLinks()[name];
   if (!link) return null;
   const local = listProjects().find((p) => p.name === name)?.versions ?? [];
-  let r = await api<ServerProject>(`/api/shared/${link.id}`);
-  if (link.editKey) {
+  let r = await api<ServerProject>(`/api/shared/${link.id}`, { key: link.editKey });
+  if (r.role !== "viewer") {
     const have = new Set(r.versions.map((v) => v.id));
     const missing = local.filter((v) => !have.has(v.id));
     if (missing.length) r = await api<ServerProject>(`/api/shared/${link.id}/versions`, { method: "POST", key: link.editKey, body: JSON.stringify({ versions: missing }) });
   }
+  setSharedLink(name, { ...link, role: r.role });
   return storeLocal(name, r.versions);
 }
 
 /** Open a link: copy the shared project into this browser and remember the link. */
 export async function openShared(id: string, editKey?: string): Promise<{ name: string; error: string | null }> {
-  const r = await api<ServerProject>(`/api/shared/${encodeURIComponent(id)}`);
   const existing = Object.entries(sharedLinks()).find(([, l]) => l.id === id);
+  const r = await api<ServerProject>(`/api/shared/${encodeURIComponent(id)}`, { key: editKey ?? existing?.[1].editKey });
   // Don't overwrite an unrelated local project that happens to share the name.
   let name = existing?.[0] ?? r.name;
   if (!existing && listProjects().some((p) => p.name === name)) name = `${r.name} (shared)`;
-  setSharedLink(name, { id, editKey: editKey ?? existing?.[1].editKey });
+  setSharedLink(name, { id, editKey: editKey ?? existing?.[1].editKey, role: r.role });
   return { name, error: storeLocal(name, r.versions) };
 }
 
 export async function deleteSharedVersion(name: string, versionId: string): Promise<void> {
   const link = sharedLinks()[name];
-  if (link?.editKey) await api(`/api/shared/${link.id}/versions/${encodeURIComponent(versionId)}`, { method: "DELETE", key: link.editKey });
+  if (link && roleOf(link) !== "viewer") await api(`/api/shared/${link.id}/versions/${encodeURIComponent(versionId)}`, { method: "DELETE", key: link.editKey });
 }
 
 export async function stopSharing(name: string): Promise<void> {
   const link = sharedLinks()[name];
-  if (link?.editKey) await api(`/api/shared/${link.id}`, { method: "DELETE", key: link.editKey });
+  if (link && roleOf(link) === "owner") await api(`/api/shared/${link.id}`, { method: "DELETE", key: link.editKey });
   setSharedLink(name, null);
 }
 
 export function forgetShared(name: string) {
   setSharedLink(name, null);
+}
+
+// ---------- collaboration: comments, assignments, members ----------
+
+/** Stable id of a finding within a project: its rule and location. */
+export const findingKey = (f: { ruleId: string; location?: string }) => `${f.ruleId}|${f.location ?? ""}`;
+
+function linkFor(name: string): SharedLink {
+  const link = sharedLinks()[name];
+  if (!link) throw new Error("This project isn't shared.");
+  return link;
+}
+async function call(name: string, path: string, method: string, body?: unknown): Promise<ServerProject> {
+  const link = linkFor(name);
+  const r = await api<ServerProject>(`/api/shared/${link.id}${path}`, { method, key: link.editKey, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  if (r?.role) setSharedLink(name, { ...link, role: r.role });
+  return r;
+}
+
+export const getCollab = (name: string) => call(name, "", "GET");
+export const addComment = (name: string, key: string, text: string, author?: string) => call(name, "/comments", "POST", { findingKey: key, text, author });
+export const resolveComment = (name: string, id: string, resolved: boolean) => call(name, `/comments/${encodeURIComponent(id)}`, "PATCH", { resolved });
+export const deleteComment = (name: string, id: string) => call(name, `/comments/${encodeURIComponent(id)}`, "DELETE");
+export const setTask = (name: string, key: string, task: Pick<Task, "assignee" | "due" | "status"> | null) => call(name, "/tasks", "PUT", { findingKey: key, task });
+export const claimProject = (name: string) => call(name, "/claim", "POST");
+export const setMember = (name: string, username: string, role: "viewer" | "editor") => call(name, "/members", "PUT", { username, role });
+export const removeMember = (name: string, username: string) => call(name, `/members/${encodeURIComponent(username)}`, "DELETE");
+export const setLinkAccess = (name: string, linkAccess: "link" | "members") => call(name, "/settings", "PATCH", { linkAccess });
+
+export async function myProjects(): Promise<{ id: string; name: string; role: Role; updated: string; versions: number }[]> {
+  return (await api<{ projects: { id: string; name: string; role: Role; updated: string; versions: number }[] }>("/api/me/projects")).projects;
 }

@@ -1,12 +1,22 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CRITERIA_VERSION } from "../../shared/criteria-log";
 import { evaluate } from "../../shared/engine";
 import { describePath, diffPaths } from "../../shared/paths";
 import type { Finding } from "../../shared/types";
 import type { LoadedModel } from "../App";
+import type { User } from "../account";
 import { STANDALONE, copyText } from "../env";
 import {
+  claimProject,
   deleteSharedVersion,
+  getCollab,
+  myProjects,
+  openShared,
+  removeMember,
+  roleOf,
+  setLinkAccess,
+  setMember,
+  type ServerProject,
   deleteVersion,
   forgetShared,
   listProjects,
@@ -20,14 +30,20 @@ import {
 import { STATUS_META } from "./Dashboard";
 
 /** Saved projects and their versions, with a side-by-side compare of any two. */
-export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
+export function Projects({ onLoaded, user = null }: { onLoaded: (l: LoadedModel) => void; user?: User | null }) {
   const [projects, setProjects] = useState(listProjects);
   const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [links, setLinks] = useState(sharedLinks);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Record<string, string>>({});
-  if (!projects.length) return null;
+  const [mine, setMine] = useState<Awaited<ReturnType<typeof myProjects>>>([]);
+  useEffect(() => {
+    if (!user || STANDALONE) return setMine([]);
+    myProjects().then(setMine, () => setMine([]));
+  }, [user]);
+  const remote = mine.filter((r) => !Object.values(links).some((l) => l.id === r.id));
+  if (!projects.length && !remote.length) return null;
   const copyLink = async (name: string, edit: boolean, done: string) => {
     const ok = await copyText(shareUrl(links[name], edit));
     setNote((n) => ({ ...n, [name]: ok ? done : "Copy blocked by the browser." }));
@@ -69,7 +85,11 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
           <div className="project-head">
             <h4>
               {p.name}
-              {links[p.name] && <span className={`share-badge ${links[p.name].editKey ? "edit" : "view"}`}>{links[p.name].editKey ? "Shared" : "Shared · view only"}</span>}
+              {links[p.name] && (
+                <span className={`share-badge ${roleOf(links[p.name]) === "viewer" ? "view" : "edit"}`}>
+                  {roleOf(links[p.name]) === "viewer" ? "Shared · view only" : roleOf(links[p.name]) === "owner" ? "Shared · owner" : "Shared · editor"}
+                </span>
+              )}
             </h4>
             {!STANDALONE && (
               <span className="version-actions">
@@ -93,7 +113,7 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
                     >
                       Copy view link
                     </button>
-                    {links[p.name].editKey && (
+                    {links[p.name].editKey && roleOf(links[p.name]) !== "viewer" && (
                       <button
                         className="btn small"
                         title="Anyone with this link can add and delete versions"
@@ -105,13 +125,13 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
                     <button
                       className="btn small ghost"
                       onClick={() =>
-                        links[p.name].editKey
+                        roleOf(links[p.name]) === "owner"
                           ? confirm(`Stop sharing “${p.name}”? Its links stop working for everyone. Your copy in this browser stays.`) &&
                             run(p.name, "No longer shared.", () => stopSharing(p.name))
                           : (forgetShared(p.name), refresh())
                       }
                     >
-                      {links[p.name].editKey ? "Stop sharing" : "Unlink"}
+                      {roleOf(links[p.name]) === "owner" ? "Stop sharing" : "Unlink"}
                     </button>
                   </>
                 )}
@@ -123,6 +143,7 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
               {note[p.name]}
             </p>
           )}
+          {links[p.name] && !STANDALONE && <Access name={p.name} user={user} onChanged={refresh} />}
           <ul className="versions">
             {[...p.versions].reverse().map((v) => {
               const r = evaluate(v.model);
@@ -143,7 +164,7 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
                       className="btn small ghost"
                       onClick={() => {
                         setPicked((cur) => cur.filter((x) => x !== v.id));
-                        if (!links[p.name]?.editKey) {
+                        if (!links[p.name] || roleOf(links[p.name]) === "viewer") {
                           setError(deleteVersion(p.name, v.id));
                           return refresh();
                         }
@@ -163,8 +184,134 @@ export function Projects({ onLoaded }: { onLoaded: (l: LoadedModel) => void }) {
           </ul>
         </div>
       ))}
+      {remote.length > 0 && (
+        <div className="card project">
+          <h4>Your shared projects</h4>
+          <p className="muted small">Projects you own or were added to as {user?.username}, not yet opened in this browser.</p>
+          <ul className="versions">
+            {remote.map((r) => (
+              <li key={r.id}>
+                <span>
+                  <strong>{r.name}</strong>
+                  <span className="muted small">
+                    {" "}
+                    · {r.role} · {r.versions} version{r.versions === 1 ? "" : "s"} · updated {new Date(r.updated).toLocaleDateString()}
+                  </span>
+                </span>
+                <span className="version-actions">
+                  <button
+                    className="btn small"
+                    disabled={busy === r.id}
+                    onClick={() =>
+                      run(r.id, "Opened.", async () => {
+                        const { name, error } = await openShared(r.id);
+                        const v = listProjects().find((x) => x.name === name)?.versions.at(-1);
+                        if (v) onLoaded({ model: v.model, source: `${v.label} (shared project “${name}”)`, notes: [], ifcText: v.ifcText });
+                        return error;
+                      })
+                    }
+                  >
+                    Open
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {pair.length === 2 && <Compare a={pair[0].at < pair[1].at ? pair[0] : pair[1]} b={pair[0].at < pair[1].at ? pair[1] : pair[0]} />}
     </div>
+  );
+}
+
+/** Who can open a shared project: owner, members by account, and whether the links still work. */
+function Access({ name, user, onChanged }: { name: string; user: User | null; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [p, setP] = useState<ServerProject | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [who, setWho] = useState("");
+  const [role, setRole] = useState<"viewer" | "editor">("editor");
+  const act = async (f: () => Promise<ServerProject>) => {
+    setErr(null);
+    try {
+      setP(await f());
+      onChanged();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  useEffect(() => {
+    if (open) act(() => getCollab(name));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user]);
+  return (
+    <details className="access" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="small">People and access</summary>
+      {err && <p className="error small">{err}</p>}
+      {p && (
+        <div className="access-body small">
+          <p>
+            {p.owner ? (
+              <>
+                Owner: <strong>{p.owner}</strong>.{" "}
+              </>
+            ) : (
+              "No owner yet: whoever holds the edit link controls it. "
+            )}
+            {p.linkAccess === "members" ? "Only members can open it; the view and edit links are off." : "Anyone with the view link can look; anyone with the edit link can change it."}
+            {" "}You are {p.role === "owner" ? "the owner" : `${p.role === "editor" ? "an editor" : "a viewer"}${p.member ? " (member)" : " (by link)"}`}.
+          </p>
+          {!p.owner && p.role === "owner" && (
+            user ? (
+              <button className="btn small" onClick={() => act(() => claimProject(name))}>
+                Take ownership as {user.username}
+              </button>
+            ) : (
+              <p className="muted">Sign in (top right) to take ownership, then add people by account instead of sharing the edit link.</p>
+            )
+          )}
+          {p.owner && p.role === "owner" && p.members && (
+            <>
+              <ul className="members">
+                {p.members.map((m) => (
+                  <li key={m.username}>
+                    <strong>{m.username}</strong>
+                    <select aria-label={`Role for ${m.username}`} value={m.role} onChange={(e) => act(() => setMember(name, m.username, e.target.value as "viewer" | "editor"))}>
+                      <option value="viewer">Viewer (can comment)</option>
+                      <option value="editor">Editor</option>
+                    </select>
+                    <button className="btn small ghost" onClick={() => act(() => removeMember(name, m.username))}>
+                      Remove
+                    </button>
+                  </li>
+                ))}
+                {!p.members.length && <li className="muted">No members yet.</li>}
+              </ul>
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (who.trim()) act(() => setMember(name, who.trim(), role)).then(() => setWho(""));
+                }}
+              >
+                <input className="input" aria-label="Username to add" placeholder="username" value={who} onChange={(e) => setWho(e.target.value)} />
+                <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as "viewer" | "editor")}>
+                  <option value="editor">Editor</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+                <button className="btn small" type="submit">
+                  Add member
+                </button>
+              </form>
+              <label className="row">
+                <input type="checkbox" checked={p.linkAccess === "members"} onChange={(e) => act(() => setLinkAccess(name, e.target.checked ? "members" : "link"))} />
+                Members only: turn the view and edit links off
+              </label>
+            </>
+          )}
+        </div>
+      )}
+    </details>
   );
 }
 
