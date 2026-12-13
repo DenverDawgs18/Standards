@@ -28,6 +28,8 @@ Drop one file on the Import tab, or click the drop area to choose one. The dashb
 
 IFC and PDF files rarely carry water supply, construction or sprinkler design data. Those checks show **Needs info** until you answer them in the fix plan or on the Model tab.
 
+New to the site? The Import tab has a 45-second demo video that walks through the distribution center sample.
+
 **Samples** on the Import tab load ready-made buildings: a distribution center with many problems, a compliant office, a small plant in IFC (with columns, a beam, a duct and lights), and a warehouse PDF plan.
 
 ### Sites with several buildings

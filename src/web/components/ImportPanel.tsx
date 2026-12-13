@@ -8,6 +8,7 @@ import { Projects } from "./Projects";
 import { COMMON_SCALES, planFromVectors, type PdfVectors } from "../../shared/importers/pdf-plan";
 import { readPdfVectors } from "../../shared/importers/pdf-read";
 import { loadPdfJs } from "../pdf";
+import { STANDALONE } from "../env";
 import warehousePlan from "../../../samples/warehouse-plan.pdf?url";
 import distributionCenter from "../../../samples/distribution-center.json?raw";
 import officeCompliant from "../../../samples/office-compliant.json?raw";
@@ -191,6 +192,20 @@ export function ImportPanel({ onLoaded: deliver, current, user = null, addDefaul
               Cancel
             </button>
           </div>
+        </div>
+      )}
+
+      {!STANDALONE && (
+        <div className="card demo">
+          <div className="demo-text">
+            <h3>See it in 45 seconds</h3>
+            <p className="muted">
+              A walk through the sample distribution center: the dashboard, a DS 8-9 storage finding, the fix plan taking the score from 52% to 100%, the commodity classifier and shared
+              projects.
+            </p>
+            <p className="muted small">Want to try it yourself? Load the distribution center sample below.</p>
+          </div>
+          <video className="demo-video" src="/media/demo.mp4" poster="/media/demo-poster.jpg" controls preload="none" playsInline aria-label="45-second demo of FM Standards Checker" />
         </div>
       )}
 

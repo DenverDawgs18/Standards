@@ -103,6 +103,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .busy { color: var(--accent); font-weight: 600; }
 .error { color: var(--critical-text); font-weight: 600; }
 .import-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 20px 0 28px; }
+.demo { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.4fr); gap: 24px; align-items: center; margin-top: 20px; }
+.demo h3 { margin: 0 0 8px; }
+.demo p { margin: 0 0 8px; }
+.demo-video { width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; background: #0a0f1d; display: block; }
+@media (max-width: 720px) { .demo { grid-template-columns: 1fr; } }
 .card, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .chip { font-size: 12px; background: var(--surface-2); color: var(--ink-2); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }

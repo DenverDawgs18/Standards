@@ -202,6 +202,9 @@ app.put(
   }),
 );
 
+// Demo video and poster (large binaries kept out of the Vite bundle).
+app.use("/media", express.static(path.resolve(here, "../media"), { maxAge: "7d", fallthrough: false }));
+
 if (process.env.NODE_ENV === "production") {
   const dist = path.resolve(here, "../dist");
   app.use(express.static(dist));

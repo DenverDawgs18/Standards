@@ -6,5 +6,5 @@ export default defineConfig({
   root: "src/web",
   publicDir: "../../samples",
   build: { outDir: "../../dist", emptyOutDir: true },
-  server: { proxy: { "/api": "http://localhost:8787" } },
+  server: { proxy: { "/api": "http://localhost:8787", "/media": "http://localhost:8787" } },
 });
