@@ -9,13 +9,13 @@ type Block =
   | { kind: "table"; head: string[]; rows: string[][] };
 
 /** Just enough Markdown for docs/user-guide.md: headings, paragraphs, lists, tables, bold and code. */
-function parse(md: string): Block[] {
+export function parse(md: string): Block[] {
   const blocks: Block[] = [];
   const lines = md.split("\n");
   const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
   for (let i = 0; i < lines.length; ) {
     const l = lines[i];
-    const h = /^(#{1,3})\s+(.*)$/.exec(l);
+    const h = /^(#{1,4})\s+(.*)$/.exec(l);
     if (!l.trim()) i++;
     else if (h) {
       blocks.push({ kind: "h", level: h[1].length, text: h[2] });
@@ -31,8 +31,9 @@ function parse(md: string): Block[] {
       for (; i < lines.length && /^(- |\d+\. )/.test(lines[i]); i++) items.push(lines[i].replace(/^(- |\d+\. )/, ""));
       blocks.push({ kind, items });
     } else {
-      const para: string[] = [];
-      for (; i < lines.length && lines[i].trim() && !/^(#|\||- |\d+\. )/.test(lines[i]); i++) para.push(lines[i]);
+      // Always take the first line, so a line no other branch accepts can't stall the loop.
+      const para: string[] = [l];
+      for (i++; i < lines.length && lines[i].trim() && !/^(#|\||- |\d+\. )/.test(lines[i]); i++) para.push(lines[i]);
       blocks.push({ kind: "p", text: para.join(" ") });
     }
   }
@@ -68,7 +69,7 @@ export function Guide() {
       <article className="guide-body card">
         {BLOCKS.map((b, i) => {
           if (b.kind === "h") {
-            const Tag = `h${b.level + 1}` as "h2" | "h3" | "h4";
+            const Tag = `h${b.level + 1}` as "h2" | "h3" | "h4" | "h5";
             return (
               <Tag key={i} id={b.level === 2 ? slug(b.text) : undefined}>
                 {b.text}
