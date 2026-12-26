@@ -5,6 +5,7 @@ import { editionNote } from "./Sources";
 import { SEVERITY_ORDER } from "../../shared/engine";
 import type { Category, Finding, Report, Severity, Status } from "../../shared/types";
 import type { LoadedModel } from "../App";
+import { usePrivate } from "../privacy";
 import { STANDALONE, copyText } from "../env";
 import { PlanView } from "./PlanView";
 import { addComment, deleteComment, findingKey, getCollab, resolveComment, saveVersion, setTask, sharedLinks, syncProject, type ServerProject, type Task } from "../projects";
@@ -29,7 +30,8 @@ const VERDICT = {
 export function Dashboard({ report, loaded, user = null, onEditModel, onFixPlan }: { report: Report; loaded: LoadedModel; user?: User | null; onEditModel: () => void; onFixPlan: () => void }) {
   // Comments and assignments, when this building is a shared project.
   const project = loaded.model.name;
-  const shared = !STANDALONE && !!sharedLinks()[project];
+  const priv = usePrivate();
+  const shared = !STANDALONE && !priv && !!sharedLinks()[project];
   const [collab, setCollab] = useState<ServerProject | null>(null);
   const [collabError, setCollabError] = useState<string | null>(null);
   useEffect(() => {
@@ -66,6 +68,7 @@ export function Dashboard({ report, loaded, user = null, onEditModel, onFixPlan 
     <section className="dashboard">
       <div className="print-only print-head">
         <strong>FM Standards Checker report</strong> · {loaded.source} · {new Date().toLocaleDateString()} · score {report.score}%
+        {!shared && <> · Checked in the browser; the model was not uploaded</>}
       </div>
       <div className={`verdict ${v.cls}`}>
         <span className="verdict-icon" aria-hidden>
@@ -96,7 +99,8 @@ export function Dashboard({ report, loaded, user = null, onEditModel, onFixPlan 
             onClick={async () => {
               const err = saveVersion(loaded.model, loaded.source, "", loaded.ifcText);
               if (err) return setCopied(err);
-              if (!sharedLinks()[loaded.model.name]?.editKey) return setCopied("Saved — find it under Import › Saved projects");
+              if (priv) return setCopied("Saved in this browser only (private mode: nothing uploaded) — find it under Import › Saved projects");
+              if (!sharedLinks()[loaded.model.name]?.editKey) return setCopied("Saved in this browser — find it under Import › Saved projects");
               setCopied("Saved — uploading to the shared link…");
               try {
                 setCopied((await syncProject(loaded.model.name)) ?? "Saved and uploaded to the shared link");

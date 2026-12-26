@@ -28,6 +28,7 @@ import {
   type Version,
 } from "../projects";
 import { STATUS_META } from "./Dashboard";
+import { usePrivate } from "../privacy";
 
 /** Saved projects and their versions, with a side-by-side compare of any two. */
 export function Projects({ onLoaded, user = null }: { onLoaded: (l: LoadedModel) => void; user?: User | null }) {
@@ -38,10 +39,12 @@ export function Projects({ onLoaded, user = null }: { onLoaded: (l: LoadedModel)
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Record<string, string>>({});
   const [mine, setMine] = useState<Awaited<ReturnType<typeof myProjects>>>([]);
+  // Private mode hides every control that talks to the server.
+  const online = !STANDALONE && !usePrivate();
   useEffect(() => {
-    if (!user || STANDALONE) return setMine([]);
+    if (!user || !online) return setMine([]);
     myProjects().then(setMine, () => setMine([]));
-  }, [user]);
+  }, [user, online]);
   const remote = mine.filter((r) => !Object.values(links).some((l) => l.id === r.id));
   if (!projects.length && !remote.length) return null;
   const copyLink = async (name: string, edit: boolean, done: string) => {
@@ -77,7 +80,9 @@ export function Projects({ onLoaded, user = null }: { onLoaded: (l: LoadedModel)
     <div className="projects">
       <h3 className="section-title">Saved projects</h3>
       <p className="muted small">
-        Saved in this browser. {STANDALONE ? "" : "Share a project to open it on another computer or send it to a colleague. "}Tick two versions to compare them.
+        Saved in this browser only — not uploaded.{" "}
+        {online ? "Share a project to open it on another computer or send it to a colleague; only projects you share are uploaded. " : !STANDALONE ? "Sharing is off in private mode (see the Privacy tab). " : ""}
+        Tick two versions to compare them.
       </p>
       {error && <p className="error" role="alert">{error}</p>}
       {projects.map((p) => (
@@ -91,14 +96,17 @@ export function Projects({ onLoaded, user = null }: { onLoaded: (l: LoadedModel)
                 </span>
               )}
             </h4>
-            {!STANDALONE && (
+            {online && (
               <span className="version-actions">
                 {!links[p.name] ? (
                   <button
                     className="btn small"
                     disabled={busy === p.name}
-                    title="Upload this project's versions and get a link"
-                    onClick={() => run(p.name, "Shared. Copy the edit link for your team, or the view link for anyone who should only look.", async () => void (await shareProject(p.name)))}
+                    title="Upload this project's versions to the server and get a link"
+                    onClick={() =>
+                      confirm(`Upload “${p.name}” to the server? Its ${p.versions.length} saved version${p.versions.length === 1 ? "" : "s"} (the building model) will be stored there so anyone with the link can open it. Stop sharing deletes it again.`) &&
+                      run(p.name, "Shared. Copy the edit link for your team, or the view link for anyone who should only look.", async () => void (await shareProject(p.name)))
+                    }
                   >
                     Share
                   </button>
@@ -143,7 +151,7 @@ export function Projects({ onLoaded, user = null }: { onLoaded: (l: LoadedModel)
               {note[p.name]}
             </p>
           )}
-          {links[p.name] && !STANDALONE && <Access name={p.name} user={user} onChanged={refresh} />}
+          {links[p.name] && online && <Access name={p.name} user={user} onChanged={refresh} />}
           <ul className="versions">
             {[...p.versions].reverse().map((v) => {
               const r = evaluate(v.model);

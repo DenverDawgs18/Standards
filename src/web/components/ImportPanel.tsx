@@ -150,10 +150,13 @@ export function ImportPanel({ onLoaded: deliver, current, user = null, addDefaul
           onChange={(e) => e.target.files && handleFiles(e.target.files)}
         />
         <div className="drop-icon" aria-hidden>
-          ⬆
+          ↓
         </div>
         <h2>Drop a building model</h2>
         <p className="muted">IFC, JSON or a vector PDF floor plan — or click to choose a file</p>
+        <p className="local-note">
+          <span aria-hidden>🔒</span> Opened and checked on this computer. The file is never uploaded.
+        </p>
         {current && (
           <label className="add-to-site" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             <input type="checkbox" checked={addToSite} onChange={(e) => setAddToSite(e.target.checked)} /> Add as another building on the {current.site ? `“${current.site.name}”` : `“${current.model.name}”`} site

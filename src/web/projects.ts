@@ -1,5 +1,6 @@
 import { CRITERIA_VERSION } from "../shared/criteria-log";
 import { normalizeModel, type BuildingModel } from "../shared/model";
+import { beforeServerCall } from "./privacy";
 
 /** Saved versions of building models, kept in this browser only. */
 export interface Version {
@@ -138,6 +139,8 @@ export async function api<T>(url: string, init: RequestInit & { key?: string } =
   // X-Requested-With marks the request as the app's own (the server refuses changes without it).
   const headers: Record<string, string> = { "content-type": "application/json", "x-requested-with": "fm-checker" };
   if (init.key) headers["x-edit-key"] = init.key;
+  // The one door to the server: refuses in private mode, and records what is sent (Privacy tab).
+  beforeServerCall(init.method ?? "GET", url, init.body);
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers });

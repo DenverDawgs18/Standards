@@ -7,6 +7,32 @@ import { AddSchema, CommentSchema, CreateSchema, LIMITS, MemberSchema, SettingsS
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+// The page may load code and data only from this server and may send requests only here, so
+// even a bug or a compromised dependency can't post a model to another site. (What this server
+// receives is controlled in the browser: nothing at all unless the user turns sharing on.)
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self'",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+app.use((_req, res, next) => {
+  res.setHeader("Content-Security-Policy", CSP);
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()");
+  next();
+});
 
 const dataDir = process.env.DATA_DIR ?? path.resolve(here, "../data");
 const store = new SharedStore(dataDir);
@@ -207,6 +233,8 @@ app.use("/media", express.static(path.resolve(here, "../media"), { maxAge: "7d",
 
 if (process.env.NODE_ENV === "production") {
   const dist = path.resolve(here, "../dist");
+  // The single-file offline copy is for opening from your own disk, so always download it.
+  app.get("/fm-standards-checker-offline.html", (_req, res) => res.download(path.join(dist, "fm-standards-checker-offline.html")));
   app.use(express.static(dist));
   app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 }

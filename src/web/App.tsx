@@ -9,11 +9,13 @@ import { me, type User } from "./account";
 import { Dashboard } from "./components/Dashboard";
 import { FixPlan } from "./components/FixPlan";
 import { Guide } from "./components/Guide";
+import { PrivacyBadge, PrivacyPanel } from "./components/Privacy";
+import { setPrivate, usePrivate } from "./privacy";
 import { SiteBar } from "./components/SiteBar";
 import { ImportPanel } from "./components/ImportPanel";
 import { ModelEditor } from "./components/ModelEditor";
 
-type View = "import" | "dashboard" | "fix" | "model" | "commodity" | "guide";
+type View = "import" | "dashboard" | "fix" | "model" | "commodity" | "guide" | "privacy";
 
 export interface LoadedModel {
   model: BuildingModel;
@@ -49,9 +51,12 @@ export function App() {
   };
   const [adding, setAdding] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  // In private mode the page doesn't even ask the server who is signed in.
+  const priv = usePrivate();
   useEffect(() => {
-    if (!STANDALONE) me().then(setUser);
-  }, []);
+    if (STANDALONE || priv) return setUser(null);
+    me().then(setUser);
+  }, [priv]);
   const [view, setView] = useState<View>("import");
   const report = useMemo(() => (loaded ? evaluate(loaded.model) : null), [loaded]);
 
@@ -62,11 +67,18 @@ export function App() {
 
   // A shared link (?shared=ID, with #edit=KEY for the edit link) copies that project into this browser.
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [pendingLink, setPendingLink] = useState<{ id: string; key?: string } | null>(null);
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("shared");
     if (!id || STANDALONE) return;
     const key = new URLSearchParams(location.hash.slice(1)).get("edit") ?? undefined;
     history.replaceState(null, "", location.pathname);
+    // Private mode: ask before contacting the server, even just to download.
+    if (priv) setPendingLink({ id, key });
+    else openLink(id, key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  function openLink(id: string, key?: string) {
     openShared(id, key)
       .then(({ name, error }) => {
         const v = listProjects().find((p) => p.name === name)?.versions.at(-1);
@@ -79,8 +91,7 @@ export function App() {
         });
       })
       .catch((e: Error) => setLinkError(`Couldn't open the shared link: ${e.message}`));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
 
   return (
     <div className="app">
@@ -114,11 +125,41 @@ export function App() {
           <Tab id="guide" view={view} setView={setView}>
             Guide
           </Tab>
+          <Tab id="privacy" view={view} setView={setView}>
+            Privacy
+          </Tab>
         </nav>
-        {!STANDALONE && <AccountMenu user={user} onChange={setUser} />}
+        <div className="topbar-right">
+          <PrivacyBadge onOpen={() => setView("privacy")} />
+          {!STANDALONE && !priv && <AccountMenu user={user} onChange={setUser} />}
+        </div>
       </header>
 
       <main>
+        {pendingLink && view === "import" && (
+          <div className="card shared-prompt" role="alert">
+            <h3>Open this shared project?</h3>
+            <p>
+              Someone sent you a link to a project stored on the server. You're in private mode, so this page hasn't contacted the server. Opening it
+              downloads that project into this browser; nothing of yours is uploaded. It also turns on sharing for this browser.
+            </p>
+            <div className="row">
+              <button
+                className="btn primary"
+                onClick={() => {
+                  setPrivate(false);
+                  openLink(pendingLink.id, pendingLink.key);
+                  setPendingLink(null);
+                }}
+              >
+                Turn on sharing and open it
+              </button>
+              <button className="btn ghost" onClick={() => setPendingLink(null)}>
+                Stay private
+              </button>
+            </div>
+          </div>
+        )}
         {linkError && view === "import" && (
           <p className="error" role="alert">
             {linkError}
@@ -168,6 +209,7 @@ export function App() {
           />
         )}
         {view === "guide" && <Guide />}
+        {view === "privacy" && <PrivacyPanel />}
         {view === "model" && loaded && (
           <ModelEditor
             model={loaded.model}
@@ -180,7 +222,8 @@ export function App() {
       </main>
 
       <footer className="footer muted small">
-        This tool supports — it does not replace — review by a qualified fire protection engineer or FM engineer.
+        Your files are checked in this browser and never uploaded unless you share them. This tool supports — it does not replace — review by a
+        qualified fire protection engineer or FM engineer.
       </footer>
     </div>
   );
