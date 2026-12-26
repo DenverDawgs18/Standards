@@ -1,10 +1,20 @@
 # User guide
 
+## Your client's data stays on your computer
+
+**Files you import are never uploaded.** IFC models, PDF plans and JSON files are opened and checked inside your browser tab. The server never sees the file, the building's name or the results.
+
+**Private mode is on from the start.** While it's on, the page makes no request to the server at all, not even to check whether you're signed in. The lock badge at the top of every page says **Private · nothing leaves this computer**.
+
+**Sharing is opt-in.** A project goes to the server only if you turn on sharing and then press **Share** on that project. Both steps ask first and list what is uploaded.
+
+**You can check this yourself.** The **Privacy** tab lists every request the page has made, from the browser's own record, along with three counts: bytes sent to the server, server requests, and requests to other sites. In private mode all three are 0. You can also turn off Wi-Fi after the page loads, or download the offline copy, a single file with no server behind it. Steps are under **Privacy and verification** below.
+
 ## What the site does
 
 FM Standards Checker reads a building model and checks it against criteria from the FM Property Loss Prevention Data Sheets. It shows what passes, what fails and what information is missing, then walks you through fixes one at a time and exports the fixed model as IFC or JSON.
 
-Everything is read and checked in your browser; files you upload are not stored on the server unless you share a project. On fm-standards-checker.fly.dev the site starts on the first visit after a quiet spell, so the first load can take a few seconds.
+Everything is read and checked in your browser; nothing you import is sent to the server unless you turn on sharing and share that project. On fm-standards-checker.fly.dev the site starts on the first visit after a quiet spell, so the first load can take a few seconds.
 
 The tabs across the top follow the workflow:
 
@@ -13,6 +23,8 @@ The tabs across the top follow the workflow:
 3. **Fix plan** — proposed fixes and questions, one at a time, then export.
 4. **Model** — every value the checks use, editable.
 5. **Commodity** — classify a stored commodity under DS 8-1 and apply it to a storage area.
+6. **Guide** — this guide.
+7. **Privacy** — what has been sent (nothing, unless you share), every request the page made, and how to check it.
 
 Results support, but do not replace, review by a qualified fire protection engineer or FM engineer. Criteria were checked against the data sheets themselves, at the editions listed under **Criteria sources** at the end of the Guide tab: for example DS 2-0 (interim revision April 2025), DS 3-26 (April 2025) and DS 8-9 (July 2025). DS 1-23, 2-81 and 3-7 still come from public summaries. Each finding shows the edition its criteria were checked against.
 
@@ -188,7 +200,11 @@ Versions live in this browser unless you share the project. Clearing site data d
 
 ### Sharing a project
 
-**Share** on a saved project uploads its versions to the server and gives two links:
+Sharing is off in private mode, which is the default. To share, open the **Privacy** tab and choose **Turn on sharing**. The confirmation lists what the server can then receive. Turning sharing on uploads nothing by itself. Projects you don't share stay on your computer, and the badge turns amber with a count of server requests.
+
+Don't share a client's model unless your agreement with them allows it.
+
+**Share** on a saved project asks once more, then uploads that project's name and saved versions (the building model) and gives two links:
 
 | Link | Who can do what |
 | --- | --- |
@@ -199,7 +215,9 @@ Opening a link copies the project into that browser and loads its latest version
 
 **Stop sharing** deletes the project from the server; the links stop working, and every browser keeps its own copy.
 
-Sharing is on fm-standards-checker.fly.dev only, not the hosted copy on claude.ai.
+Sharing is on fm-standards-checker.fly.dev only, not the hosted copy on claude.ai or the offline copy.
+
+Opening a link someone sent you downloads their project; nothing of yours is uploaded. If private mode is on, the page asks before contacting the server.
 
 ### Accounts and members
 
@@ -263,6 +281,39 @@ About 41 checks across 24 data sheets. All values were checked against the data 
 | DS 7-29 | Ignitable liquids cut off, contained, and at least HC-3 protection |
 | DS 8-9 | Ceiling sprinkler design from Tables 2–11 and 14a/14b by commodity, arrangement, ceiling height and sprinkler; in-rack sprinklers where no ceiling-only option exists, levels within the Fig. 15 increment for the commodity; in-rack design (Table 12) and the ceiling design with in-rack (Table 13); rack flue spaces and open-frame shelving; hose allowance and duration (Table 14 or the table's green cells); dry system water delivery time; ESFR slope (at most 2 in 12) and 3 ft clearance to storage |
 
+## Privacy and verification
+
+### What goes where
+
+| Data | Where it goes |
+| --- | --- |
+| Imported files (IFC, PDF, JSON) and anything read from them | Stays in your browser. Never uploaded. |
+| Findings, scores, fix plans, Model and Commodity tab edits | Stays in your browser. |
+| Exports: IFC, JSON, BCF, Excel, CSV, print | Made in your browser and saved to your downloads. |
+| Saved versions | This browser's storage only, until you share the project. |
+| A project you **Share** or **Sync** | Its name and saved versions go to the server. |
+| Comments and assignments on a shared project | The server. |
+| An account (username, display name, password) | The server. The password is stored hashed and no email is asked for. |
+
+There are no analytics, ads, trackers or web fonts, and no requests to any other website. Nothing is ever recorded about a file you check, because the server never receives it.
+
+### How it is enforced
+
+- **One door to the server.** Every server request goes through a single function. In private mode it refuses before anything is sent, so there is no stray call to leak through.
+- **The browser locks out other sites.** The site sends a Content-Security-Policy that lets the page load code only from itself and send requests only to itself. Another website can't receive data from it even through a bug or a bad dependency, and the page can't be framed by another site.
+- **No cookie until you sign in.** The session cookie is created only when you sign in or create an account.
+
+### Check it yourself
+
+1. **Watch the network.** Open the browser's developer tools (F12, or ⌥⌘I on a Mac), choose the **Network** tab, then import a model. The list shows no upload. The page reads the file from your disk.
+2. **Read the Privacy tab.** It shows **0 bytes** sent, **0** server requests and **0** requests to other sites, plus every file the page downloaded to you: the page, its code, samples and the demo video poster.
+3. **Pull the plug.** Load the site, wait a couple of seconds, then turn off Wi-Fi. Import, check, fix, export and save all keep working.
+4. **Use the offline copy.** **Download the offline copy** on the Privacy tab: one HTML file you open from your own disk. Its built-in security policy forbids every network request, so it couldn't send anything even if it tried. It has everything except sharing.
+
+### Turning sharing back off
+
+On the Privacy tab, choose **Turn private mode back on**. This stops all server requests from this browser. Projects already shared stay on the server until the owner chooses **Stop sharing**, which deletes them.
+
 ## Limits and troubleshooting
 
 | Problem | What to do |
@@ -278,6 +329,8 @@ About 41 checks across 24 data sheets. All values were checked against the data 
 | A link says the project is open to its members only | The owner turned links off. Sign in with an account the owner has added. |
 | A BCF issue opens without a view of its room | The model wasn't imported from IFC, so issues have no space to point at. Import the IFC and export the BCF again. |
 | Save version says "not uploaded" | The server couldn't be reached. The version is saved in this browser; press **Sync** later. |
+| Share, Sign in or comments are missing | Private mode is on. Turn on sharing on the Privacy tab if you want them. |
+| A shared link asks before opening | Private mode is on, so the page hadn't contacted the server. Opening the link downloads the project and turns on sharing. |
 | Hydraulic check says too close to call | The supply falls within the estimate's range. Get a full hydraulic calculation and enter its flow and pressure. |
 | Export buttons copy instead of download | On the hosted claude.ai copy, paste the text into a .ifc or .json file. |
 

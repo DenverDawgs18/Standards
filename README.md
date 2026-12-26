@@ -2,6 +2,14 @@
 
 A web app that checks a building against criteria from the **FM Property Loss Prevention Data Sheets** and shows a dashboard of what passes, what fails, and what information is still missing.
 
+## Privacy: client data never leaves the computer
+
+- **Files are never uploaded.** IFC, PDF and JSON are parsed and checked in the browser. The server never receives a model, a building name or a result unless the user shares that project.
+- **Private mode is on by default.** All server calls go through `api()` in `src/web/projects.ts`, which calls `beforeServerCall()` in `src/web/privacy.ts`. That function throws while private mode is on, before any `fetch`. Even the sign-in check (`/api/auth/me`) isn't made. Sharing, accounts and comments come back only after the user confirms on the **Privacy** tab, and **Share** confirms again for each project.
+- **Content-Security-Policy.** The server sends `connect-src 'self'`, `script-src 'self'`, `frame-ancestors 'none'`, plus `Referrer-Policy: no-referrer` and `nosniff`. The page can't load from or send to any other origin.
+- **Verifiable.** The Privacy tab shows bytes and requests sent to the server and to other sites, and lists every request from the browser's resource timing. `tests/privacy.test.ts` checks that no `fetch` happens in private mode.
+- **Offline copy.** `npm run build` also writes `dist/fm-standards-checker-offline.html`, a single file with no server and a meta CSP of `default-src 'none'; connect-src data: blob:`. It's served as a download at `/fm-standards-checker-offline.html`.
+
 You can give it:
 
 | Input | How it's read |
@@ -44,7 +52,7 @@ Exports pass IfcOpenShell schema and rule validation. A sprinkler designer must 
 - **Findings export**: Excel (.xlsx, written without a library), CSV, or a table on the clipboard, with Owner / Due date / Tracking status / Notes columns.
 - **Print / PDF**: a printable report (save as PDF from the print dialog). The footer names the criteria version and data sheet editions.
 - **Saved versions**: save the model in the browser and compare any two versions — score, which checks changed, and which values changed.
-- **Shared projects**: upload a project's versions to the server for an edit link (add/delete versions) and a view link. Stored as one JSON file per project in `DATA_DIR`; the edit key is kept only as a SHA-256 hash and travels in the URL fragment.
+- **Shared projects** (opt-in; off in private mode): upload a project's versions to the server for an edit link (add/delete versions) and a view link. Stored as one JSON file per project in `DATA_DIR`; the edit key is kept only as a SHA-256 hash and travels in the URL fragment.
 - **Accounts and members**: username/password accounts (scrypt, 30-day `HttpOnly` session cookie, no email), owner/editor/viewer roles per project, and a members-only mode that turns the links off. State-changing API calls need an `x-requested-with: fm-checker` header (CSRF).
 - **Comments and assignments**: per-finding comments and an assignee/due date/status on shared projects, keyed by check and location so they follow the finding across versions, and filled into the findings export.
 - **BCF**: findings as a BCF 2.1 `.bcfzip` (one topic per finding, viewpoint selecting the `IfcSpace`), validated against the buildingSMART XSDs.
