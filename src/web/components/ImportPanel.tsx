@@ -201,14 +201,14 @@ export function ImportPanel({ onLoaded: deliver, current, user = null, addDefaul
       {!STANDALONE && (
         <div className="card demo">
           <div className="demo-text">
-            <h3>See it in 45 seconds</h3>
+            <h3>See it in under a minute</h3>
             <p className="muted">
-              A walk through the sample distribution center: the dashboard, a DS 8-9 storage finding, the fix plan taking the score from 52% to 100%, the commodity classifier and shared
-              projects.
+              A walk through the sample distribution center: why your client's model never leaves your computer, the dashboard, a DS 8-9 storage finding, the fix
+              plan taking the score from 52% to 100%, the commodity classifier and opt-in sharing.
             </p>
             <p className="muted small">Want to try it yourself? Load the distribution center sample below.</p>
           </div>
-          <video className="demo-video" src="/media/demo.mp4" poster="/media/demo-poster.jpg" controls preload="none" playsInline aria-label="45-second demo of FM Standards Checker" />
+          <video className="demo-video" src="/media/demo.mp4" poster="/media/demo-poster.jpg" controls preload="none" playsInline aria-label="51-second demo of FM Standards Checker" />
         </div>
       )}
 
