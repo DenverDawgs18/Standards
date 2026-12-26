@@ -208,7 +208,7 @@ export function ImportPanel({ onLoaded: deliver, current, user = null, addDefaul
             </p>
             <p className="muted small">Want to try it yourself? Load the distribution center sample below.</p>
           </div>
-          <video className="demo-video" src="/media/demo.mp4" poster="/media/demo-poster.jpg" controls preload="none" playsInline aria-label="51-second demo of FM Standards Checker" />
+          <video className="demo-video" src="/media/demo.mp4?v=2" poster="/media/demo-poster.jpg?v=2" controls preload="none" playsInline aria-label="51-second demo of FM Standards Checker" />
         </div>
       )}
 
